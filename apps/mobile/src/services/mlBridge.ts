@@ -144,7 +144,7 @@ export async function runFireSmokeVisionClassifier(
     mediaAssetId: assetId,
     fireSmokeDetected: false,
     confidence: 0,
-    explanation: "Image uploaded to MinIO; server FCOS fire/smoke verification runs asynchronously on submission.",
+    explanation: "Image uploaded to cloud storage; server FCOS fire/smoke verification runs asynchronously on submission.",
     boundingBoxes: [],
   };
 }
