@@ -45,17 +45,43 @@ def do_run_migrations(connection):
         context.run_migrations()
 
 async def run_async_migrations() -> None:
-    """Run migrations in 'online' mode using AsyncEngine."""
+    """Run migrations in 'online' mode using AsyncEngine with brief pool-saturation retry."""
+    import logging
+
+    logger = logging.getLogger("alembic.env")
     connectable = create_async_engine(
         _clean_db_url,
         poolclass=pool.NullPool,
         connect_args=_db_connect_args,
     )
 
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-
-    await connectable.dispose()
+    last_exc: Exception | None = None
+    try:
+        for attempt, delay_s in enumerate((2, 4, 8, 12), start=1):
+            try:
+                async with connectable.connect() as connection:
+                    await connection.run_sync(do_run_migrations)
+                return
+            except Exception as exc:
+                msg = str(exc).lower()
+                transient_pool_err = any(
+                    marker in msg
+                    for marker in ("emaxconnsession", "max clients", "too many clients", "remaining connection slots")
+                )
+                if not transient_pool_err or attempt == 4:
+                    raise
+                last_exc = exc
+                logger.warning(
+                    "Database pool saturated during migration (attempt %s/4); retrying in %ss: %s",
+                    attempt,
+                    delay_s,
+                    exc,
+                )
+                await asyncio.sleep(delay_s)
+        if last_exc is not None:
+            raise last_exc
+    finally:
+        await connectable.dispose()
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""

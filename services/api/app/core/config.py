@@ -1,8 +1,16 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator
-from typing import List, Any, Union, Dict, Tuple
+from typing import List, Any, Optional, Union, Dict, Tuple
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import json
+
+
+def is_cloud_pooler_url(raw_url: str) -> bool:
+    parsed = urlparse(raw_url)
+    hostname = (parsed.hostname or "").lower()
+    return parsed.port == 6543 or "pooler" in hostname or any(
+        suffix in hostname for suffix in (".supabase.co", ".supabase.com", ".neon.tech")
+    )
 
 
 def normalize_asyncpg_url_and_connect_args(raw_url: str) -> Tuple[str, Dict[str, Any]]:
@@ -45,6 +53,8 @@ class Settings(BaseSettings):
     
     # PostgreSQL + PostGIS (asyncpg)
     DATABASE_URL: str = "postgresql+asyncpg://sentinel_user:sentinel_password_dev_123@localhost:5432/sentinelgrid_db"
+    DB_POOL_SIZE: Optional[int] = None
+    DB_MAX_OVERFLOW: Optional[int] = None
     
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -147,3 +157,11 @@ class Settings(BaseSettings):
     )
 
 settings = Settings()
+
+
+def resolve_db_pool_settings(cfg: Settings = settings) -> Tuple[int, int]:
+    """Keep connection pools small for cloud/Supabase session poolers (15-client cap)."""
+    is_limited = (cfg.ENVIRONMENT or "").lower() == "production" or is_cloud_pooler_url(cfg.DATABASE_URL)
+    pool_size = cfg.DB_POOL_SIZE if cfg.DB_POOL_SIZE is not None else (3 if is_limited else 10)
+    max_overflow = cfg.DB_MAX_OVERFLOW if cfg.DB_MAX_OVERFLOW is not None else (2 if is_limited else 5)
+    return max(1, int(pool_size)), max(0, int(max_overflow))
