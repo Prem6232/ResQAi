@@ -30,6 +30,19 @@
         {
           "locationAlwaysAndWhenInUsePermission": "Allow ResQAi to use your location for emergency dispatch and nearby alerts."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow ResQAi to attach incident photos for emergency operators.",
+          "cameraPermission": "Allow ResQAi to capture incident photos for emergency operators."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow ResQAi to record voice notes when reporting an emergency."
+        }
       ]
     ]
   }

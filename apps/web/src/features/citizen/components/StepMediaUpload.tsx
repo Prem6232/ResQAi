@@ -1,4 +1,5 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { ImagePlus, Mic } from "lucide-react";
 import { useMediaUploader } from "../hooks/useMediaUploader";
 import { Button } from "@/components/ui/button";
 
@@ -11,16 +12,21 @@ function formatBytes(bytes: number): string {
 export function StepMediaUpload({
   files: controlledFiles,
   onAdd,
+  onAddFiles,
   onRemove,
 }: {
   files?: File[];
   onAdd?: (list: FileList | null) => void;
+  onAddFiles?: (incoming: File[]) => void;
   onRemove?: (name: string) => void;
 }) {
   const local = useMediaUploader();
   const files = controlledFiles ?? local.files;
   const add = onAdd ?? local.add;
   const remove = onRemove ?? local.remove;
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  void onAddFiles;
 
   const previews = useMemo(
     () =>
@@ -44,6 +50,37 @@ export function StepMediaUpload({
       <p className="text-sm text-ink-700/70">
         Photos, a short video, or voice are optional. SOS is never blocked because media is missing.
       </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          className="sr-only"
+          onChange={(e) => {
+            add(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={audioInputRef}
+          type="file"
+          accept="audio/*"
+          className="sr-only"
+          onChange={(e) => {
+            add(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <Button type="button" variant="outline" size="sm" onClick={() => imageInputRef.current?.click()}>
+          <ImagePlus className="mr-1.5 h-4 w-4 text-blue-600" />
+          Upload Photo
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => audioInputRef.current?.click()}>
+          <Mic className="mr-1.5 h-4 w-4 text-rose-600" />
+          Upload Voice / Audio
+        </Button>
+      </div>
       <input
         type="file"
         accept="image/*,audio/*,video/*"

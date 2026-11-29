@@ -168,6 +168,7 @@ export const CitizenHomeScreen: React.FC<CitizenHomeScreenProps> = ({
       <ReportWizardModal
         visible={wizardVisible}
         initialCategory={selectedCategory}
+        currentLocation={isRealGPS || currentLocation?.source === "gps" ? currentLocation : undefined}
         onClose={() => setWizardVisible(false)}
         onSubmit={(rep) => {
           onReportCreated(rep);

@@ -263,6 +263,12 @@ export default function App() {
           title: string;
           text: string;
           locationLabel: string;
+          lat?: number;
+          lng?: number;
+          accuracyMeters?: number;
+          source?: "gps" | "manual_map" | "unknown";
+          channel?: "sos" | "form" | "voice";
+          mediaAssetIds?: string[];
           voiceTranscript?: string;
         }
   ) => {
@@ -270,6 +276,28 @@ export default function App() {
       setReports((prev) => [newRep, ...prev.filter((r) => r.id !== newRep.id)]);
       return;
     }
+    const useSubmittedGps =
+      typeof newRep.lat === "number" &&
+      typeof newRep.lng === "number" &&
+      newRep.source === "gps";
+    const resolvedPoint = useSubmittedGps
+      ? {
+          lat: newRep.lat as number,
+          lng: newRep.lng as number,
+          accuracyMeters: newRep.accuracyMeters,
+          source: "gps" as const,
+        }
+      : isRealGPS
+        ? {
+            lat: deviceLocation.lat,
+            lng: deviceLocation.lng,
+            accuracyMeters: deviceLocation.accuracyMeters,
+            source: "gps" as const,
+          }
+        : {
+            source: "unknown" as const,
+          };
+
     try {
       const savedReport = await mobileApi.createReport({
         category: newRep.category,
@@ -277,17 +305,9 @@ export default function App() {
         text: newRep.text,
         locationLabel: newRep.locationLabel,
         voiceTranscript: newRep.voiceTranscript,
-        channel: newRep.voiceTranscript ? "voice" : undefined,
-        ...(isRealGPS
-          ? {
-              lat: deviceLocation.lat,
-              lng: deviceLocation.lng,
-              accuracyMeters: deviceLocation.accuracyMeters,
-              source: "gps" as const,
-            }
-          : {
-              source: "unknown" as const,
-            }),
+        channel: newRep.channel || (newRep.voiceTranscript ? "voice" : "form"),
+        mediaAssetIds: newRep.mediaAssetIds,
+        ...resolvedPoint,
       });
       setReports((prev) => [savedReport, ...prev]);
     } catch (e) {
@@ -301,9 +321,11 @@ export default function App() {
         statusLabel: "In review",
         currentStep: 2,
         stepDetails: "Received by control room. Triage & proximity matching in progress.",
-        locationLabel: isRealGPS ? newRep.locationLabel : "LOCATION UNKNOWN — Call Citizen",
+        locationLabel: resolvedPoint.source === "gps" ? newRep.locationLabel : "LOCATION UNKNOWN — Call Citizen",
         voiceTranscript: newRep.voiceTranscript,
-        ...(isRealGPS ? { location: { lat: deviceLocation.lat, lng: deviceLocation.lng } } : {}),
+        ...(resolvedPoint.source === "gps"
+          ? { location: { lat: resolvedPoint.lat, lng: resolvedPoint.lng } }
+          : {}),
       };
       setReports((prev) => [reportItem, ...prev]);
     }
@@ -537,6 +559,7 @@ export default function App() {
         {/* Global Report Creation Wizard Modal */}
         <ReportWizardModal
           visible={reportWizardVisible}
+          currentLocation={isRealGPS ? deviceLocation : undefined}
           onClose={() => setReportWizardVisible(false)}
           onSubmit={(rep) => {
             handleCreateReport(rep);

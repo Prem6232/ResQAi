@@ -13,6 +13,35 @@ jest.mock("@expo/vector-icons", () => {
   };
 });
 
+const mockRecorderStop = jest.fn(async () => undefined);
+const mockRecorderPrepare = jest.fn(async () => undefined);
+const mockRecorderRecord = jest.fn();
+
+jest.mock("expo-image-picker", () => ({
+  requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true, status: "granted" })),
+  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ granted: true, status: "granted" })),
+  launchCameraAsync: jest.fn(async () => ({
+    canceled: false,
+    assets: [{ uri: "file:///mock/camera.jpg", fileName: "camera.jpg", mimeType: "image/jpeg" }],
+  })),
+  launchImageLibraryAsync: jest.fn(async () => ({
+    canceled: false,
+    assets: [{ uri: "file:///mock/gallery.jpg", fileName: "gallery.jpg", mimeType: "image/jpeg" }],
+  })),
+}));
+
+jest.mock("expo-audio", () => ({
+  RecordingPresets: { HIGH_QUALITY: {} },
+  requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true, status: "granted" })),
+  setAudioModeAsync: jest.fn(async () => undefined),
+  useAudioRecorder: jest.fn(() => ({
+    uri: "file:///mock/voice_note.m4a",
+    prepareToRecordAsync: mockRecorderPrepare,
+    record: mockRecorderRecord,
+    stop: mockRecorderStop,
+  })),
+}));
+
 jest.mock("expo-haptics", () => ({
   impactAsync: jest.fn(async () => undefined),
   notificationAsync: jest.fn(async () => undefined),
@@ -87,6 +116,7 @@ jest.mock("../src/components/modals/PermissionsModal", () => {
 });
 
 import App from "../App";
+import { ReportWizardModal } from "../src/components/modals/ReportWizardModal";
 import { AuthScreen } from "../src/screens/auth/AuthScreen";
 import { CitizenHomeScreen } from "../src/screens/citizen/CitizenHomeScreen";
 import { ResponderFeedScreen } from "../src/screens/responder/ResponderFeedScreen";
@@ -408,5 +438,63 @@ describe("Mobile UI Screens & App Integration Tests", () => {
     await fireEvent.press(screen.getByText("Sign Out / Switch Account"));
     expect(disconnectSpy).toHaveBeenCalled();
     expect(await screen.findByText("Create Account")).toBeTruthy();
+  });
+
+  it("shows image and voice icons and fetches current GPS in ReportWizardModal", async () => {
+    const { mobileLocation } = require("../src/services/location");
+    jest.spyOn(mobileLocation, "getCurrentLocation").mockResolvedValueOnce({
+      lat: 23.2491,
+      lng: 77.4418,
+      accuracyMeters: 11,
+      source: "gps",
+    });
+    const uploadSpy = jest
+      .spyOn(mobileApi, "uploadMediaAsset")
+      .mockResolvedValueOnce("mob-img-1")
+      .mockResolvedValueOnce("mob-aud-1");
+    const onSubmit = jest.fn<() => void>();
+    const onClose = jest.fn<() => void>();
+
+    await render(
+      <ReportWizardModal visible={true} initialCategory="medical" onClose={onClose} onSubmit={onSubmit} />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Current GPS locked: 23.2491, 77.4418/i)).toBeTruthy();
+    });
+
+    // Attach image from Gallery & record+stop Voice note
+    expect(screen.getByTestId("report-camera-btn")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("report-gallery-btn"));
+    await waitFor(() => {
+      expect(screen.getByText("gallery.jpg")).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByTestId("report-voice-btn"));
+    await waitFor(() => {
+      expect(mockRecorderRecord).toHaveBeenCalled();
+      expect(screen.getByText(/Stop \(0s\)/i)).toBeTruthy();
+    });
+    await fireEvent.press(screen.getByTestId("report-voice-btn"));
+    await waitFor(() => {
+      expect(mockRecorderStop).toHaveBeenCalled();
+      expect(screen.getByText(/voice_note_/)).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText("Submit Emergency Report"));
+
+    await waitFor(() => {
+      expect(uploadSpy).toHaveBeenCalledTimes(2);
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: "medical",
+          lat: 23.2491,
+          lng: 77.4418,
+          source: "gps",
+          mediaAssetIds: ["mob-img-1", "mob-aud-1"],
+        })
+      );
+      expect(onClose).toHaveBeenCalled();
+    });
   });
 });
