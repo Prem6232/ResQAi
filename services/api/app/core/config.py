@@ -104,6 +104,11 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     OPERATOR_INVITE_CODE: str = ""
 
+    # Mobile OTA Updates (Expo Updates Protocol v1 backed by GitHub Releases)
+    MOBILE_OTA_MANIFEST_URL: str = "https://github.com/Prem6232/ResQAi/releases/download/ota-latest/ota-manifest.json"
+    MOBILE_OTA_BUNDLE_URL: str = "https://github.com/Prem6232/ResQAi/releases/download/ota-latest/ota-bundle-android.zip"
+    MOBILE_APK_DOWNLOAD_URL: str = "https://github.com/Prem6232/ResQAi/releases/latest/download/ResQAi-mobile.apk"
+
     # CORS (explicit allowlist in production; localhost regex added in development middleware)
     CORS_ORIGINS: Union[List[str], str] = [
         "https://res-q-ai-coral.vercel.app",

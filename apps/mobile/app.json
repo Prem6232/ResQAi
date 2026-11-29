@@ -3,6 +3,13 @@
     "name": "ResQAI",
     "slug": "resqai",
     "version": "1.0.1",
+    "runtimeVersion": "1.0.1",
+    "updates": {
+      "enabled": true,
+      "url": "https://resqai-6s8c.onrender.com/api/v1/mobile/updates",
+      "checkAutomatically": "NEVER",
+      "fallbackToCacheTimeout": 0
+    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -25,6 +32,7 @@
     "plugins": [
       "expo-status-bar",
       "expo-font",
+      "expo-updates",
       [
         "expo-location",
         {

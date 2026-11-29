@@ -19,12 +19,18 @@ import {
 import { mobileApi } from "./src/services/api";
 import { mobileRealtime } from "./src/services/realtime";
 import { mobileLocation, BHOPAL_CITY_FALLBACK } from "./src/services/location";
+import {
+  applyAvailableUpdate,
+  AvailableAppUpdate,
+  checkForAppUpdate,
+} from "./src/services/appUpdater";
 
 import { SafeHeader } from "./src/components/common/SafeHeader";
 import { BottomNav, CitizenTab, ResponderTab } from "./src/components/common/BottomNav";
 import { RoleSwitcherModal } from "./src/components/common/RoleSwitcher";
 import { ReportWizardModal } from "./src/components/modals/ReportWizardModal";
 import { PermissionsModal } from "./src/components/modals/PermissionsModal";
+import { AppUpdateModal } from "./src/components/modals/AppUpdateModal";
 import { AuthScreen } from "./src/screens/auth/AuthScreen";
 
 // Screens for Citizen and Responder
@@ -42,6 +48,44 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [permissionsModalVisible, setPermissionsModalVisible] = useState<boolean>(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableAppUpdate | null>(null);
+  const [updateModalVisible, setUpdateModalVisible] = useState<boolean>(false);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const updateDismissedRef = useRef<boolean>(false);
+
+  const runUpdateCheck = useCallback(async () => {
+    if (updateDismissedRef.current) return;
+    const found = await checkForAppUpdate();
+    if (found) {
+      setAvailableUpdate(found);
+      setUpdateError(null);
+      setUpdateModalVisible(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void runUpdateCheck();
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void runUpdateCheck();
+      }
+    });
+    return () => sub.remove();
+  }, [runUpdateCheck]);
+
+  const handleInstallUpdate = async () => {
+    if (!availableUpdate || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    try {
+      await applyAvailableUpdate(availableUpdate);
+    } catch {
+      setUpdateError("Could not apply update right now. Please try again on a stable connection.");
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
 
   const [role, setRole] = useState<Role>("citizen");
   const [citizenTab, setCitizenTab] = useState<CitizenTab>("home");
@@ -529,6 +573,17 @@ export default function App() {
         <SafeAreaView style={styles.safeContainer} edges={["top", "bottom"]}>
           <StatusBar style="dark" />
           <AuthScreen onAuthSuccess={handleAuthSuccess} />
+          <AppUpdateModal
+            visible={updateModalVisible}
+            update={availableUpdate}
+            installing={installingUpdate}
+            errorMsg={updateError}
+            onUpdateNow={() => void handleInstallUpdate()}
+            onDismiss={() => {
+              updateDismissedRef.current = true;
+              setUpdateModalVisible(false);
+            }}
+          />
         </SafeAreaView>
       </SafeAreaProvider>
     );
@@ -585,6 +640,19 @@ export default function App() {
           onComplete={() => {
             setPermissionsModalVisible(false);
             void syncGpsTracking();
+          }}
+        />
+
+        {/* Google Play-style Incremental OTA / APK Update Modal */}
+        <AppUpdateModal
+          visible={updateModalVisible}
+          update={availableUpdate}
+          installing={installingUpdate}
+          errorMsg={updateError}
+          onUpdateNow={() => void handleInstallUpdate()}
+          onDismiss={() => {
+            updateDismissedRef.current = true;
+            setUpdateModalVisible(false);
           }}
         />
       </SafeAreaView>

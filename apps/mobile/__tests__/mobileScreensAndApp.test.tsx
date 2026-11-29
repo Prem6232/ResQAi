@@ -3,6 +3,20 @@ import { Alert } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
+const mockCheckForUpdateAsync = jest.fn(async (): Promise<{ isAvailable: boolean; manifest?: Record<string, unknown> }> => ({
+  isAvailable: false,
+}));
+const mockFetchUpdateAsync = jest.fn(async () => ({ isNew: true }));
+const mockReloadAsync = jest.fn(async () => undefined);
+
+jest.mock("expo-updates", () => ({
+  isEnabled: true,
+  runtimeVersion: "1.0.1",
+  checkForUpdateAsync: () => mockCheckForUpdateAsync(),
+  fetchUpdateAsync: () => mockFetchUpdateAsync(),
+  reloadAsync: () => mockReloadAsync(),
+}));
+
 jest.mock("@expo/vector-icons", () => {
   const mockReact = require("react");
   const { Text: mockText } = require("react-native");
@@ -495,6 +509,35 @@ describe("Mobile UI Screens & App Integration Tests", () => {
         })
       );
       expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  it("prompts user when an incremental OTA update is available and integrates changes on Update Now", async () => {
+    mockCheckForUpdateAsync.mockResolvedValueOnce({
+      isAvailable: true,
+      manifest: {
+        id: "ota-update-uuid-1",
+        extra: {
+          versionName: "1.0.1",
+          releaseNotes: "Hotfix for responder live dispatch alerts.",
+        },
+      },
+    });
+    mockFetchUpdateAsync.mockResolvedValueOnce({ isNew: true });
+
+    await render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Update Available")).toBeTruthy();
+      expect(screen.getByText("INCREMENTAL DELTA UPDATE")).toBeTruthy();
+      expect(screen.getByText("Hotfix for responder live dispatch alerts.")).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByTestId("update-now-btn"));
+
+    await waitFor(() => {
+      expect(mockFetchUpdateAsync).toHaveBeenCalled();
+      expect(mockReloadAsync).toHaveBeenCalled();
     });
   });
 });

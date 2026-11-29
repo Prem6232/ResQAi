@@ -180,7 +180,11 @@ def build_incident_detail_response(incident: Incident) -> IncidentDetailResponse
                 "responderId": str(asg.responder_id),
                 "status": asg.status,
                 "offeredAt": asg.offered_at.isoformat() if asg.offered_at else None,
-                "acceptedAt": asg.accepted_at.isoformat() if asg.accepted_at else None,
+                "acceptedAt": (
+                    asg.acknowledged_at.isoformat()
+                    if asg.acknowledged_at and asg.status != "declined"
+                    else None
+                ),
                 "completedAt": asg.completed_at.isoformat() if asg.completed_at else None,
                 "etaMinutes": asg.eta_minutes,
                 "distanceKm": asg.distance_km,

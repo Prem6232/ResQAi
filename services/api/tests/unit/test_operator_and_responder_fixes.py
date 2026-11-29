@@ -464,3 +464,30 @@ def test_responder_notes_idor_and_location_ping_normalization_and_offer_expiry()
     assert expired_offer.status == "expired"
     assert idle_prof.availability_status == "available"
     mock_exp_bcast.assert_awaited_once_with(exp_outbox)
+
+
+def test_build_incident_detail_response_serializes_assignment_timestamps():
+    from app.modules.operator.service import build_incident_detail_response
+
+    inc = _make_incident(lat=23.2599, lng=77.4126, status="assigned")
+    inc.report_links = []
+    inc.status_events = []
+    now = datetime.utcnow()
+    asg = Assignment(
+        id=uuid.uuid4(),
+        incident_id=inc.id,
+        responder_id=uuid.uuid4(),
+        status="accepted",
+        offered_at=now,
+        acknowledged_at=now,
+        completed_at=None,
+        eta_minutes=6,
+        distance_km=2.4,
+    )
+    inc.assignments = [asg]
+
+    detail = build_incident_detail_response(inc)
+    assert len(detail.assignments) == 1
+    assert detail.assignments[0]["acceptedAt"] == now.isoformat()
+    assert detail.assignments[0]["completedAt"] is None
+    assert detail.assignments[0]["status"] == "accepted"

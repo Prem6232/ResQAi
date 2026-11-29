@@ -15,6 +15,13 @@ _in_memory_blacklist = set()
 _in_memory_refresh_tokens = {}
 
 
+def _log_redis_fallback(context: str, exc: Exception) -> None:
+    if "not configured" in str(exc):
+        logger.debug("Redis not configured for %s; using DB/memory fallback.", context)
+    else:
+        logger.warning("Redis unavailable for %s, using DB/memory fallback: %s", context, exc)
+
+
 async def blacklist_token(jti: str, ttl_seconds: int, db: Optional[AsyncSession] = None) -> None:
     """Store revoked token JTI with expiration TTL in Redis, or PostgreSQL when Redis is unavailable."""
     try:
@@ -22,7 +29,7 @@ async def blacklist_token(jti: str, ttl_seconds: int, db: Optional[AsyncSession]
         await r.setex(f"blacklist:{jti}", ttl_seconds, "revoked")
         return
     except Exception as e:
-        logger.warning(f"Redis unavailable for token blacklisting, using DB/memory fallback: {e}")
+        _log_redis_fallback("token blacklisting", e)
 
     if db is not None:
         try:
@@ -48,7 +55,7 @@ async def is_token_blacklisted(jti: str, db: Optional[AsyncSession] = None) -> b
         val = await r.get(f"blacklist:{jti}")
         return val is not None
     except Exception as e:
-        logger.warning(f"Redis unavailable for blacklist check, checking DB/memory fallback: {e}")
+        _log_redis_fallback("blacklist check", e)
 
     if jti in _in_memory_blacklist:
         return True
@@ -82,7 +89,7 @@ async def store_refresh_token(
         await r.setex(f"refresh:{user_id}:{jti}", ttl_seconds, "active")
         return
     except Exception as e:
-        logger.warning(f"Redis unavailable for refresh token storage, using DB/memory fallback: {e}")
+        _log_redis_fallback("refresh token storage", e)
 
     if db is not None:
         try:
@@ -121,7 +128,7 @@ async def verify_and_revoke_refresh_token(
             return True
         return False
     except Exception as e:
-        logger.warning(f"Redis unavailable for refresh token rotation, using DB/memory fallback: {e}")
+        _log_redis_fallback("refresh token rotation", e)
 
     in_mem_key = f"{user_id}:{jti}"
     if db is not None:
