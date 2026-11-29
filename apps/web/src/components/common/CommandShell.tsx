@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { CommandSidebar } from "./Sidebar";
+import { NotificationBell } from "./NotificationBell";
 import { Radio, ShieldCheck, MapPin } from "lucide-react";
 
 export function CommandShell({
@@ -57,6 +58,7 @@ export function CommandShell({
             ) : null}
           </div>
           <div className="flex items-center gap-2">
+            {mode === "operator" ? <NotificationBell /> : null}
             <span className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700">
               {mode === "operator" ? "Operator Console" : "Admin Console"}
             </span>

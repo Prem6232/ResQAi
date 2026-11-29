@@ -13,6 +13,7 @@ import type { MediaAsset, Report } from "@/types/report";
 import type { NearbyAlert, ResponderAvailability, ResponderCapability, ResponderProfile } from "@/types/responder";
 import type { EvidenceAssessment } from "@/types/ai-evidence";
 import type { RoutePath } from "@/types/geospatial";
+import type { NotificationListResponse, NotificationPreferences } from "@/types/notification";
 import { http } from "@/lib/axios";
 import { buildStraightLineRoute, sanitizeToBhopal } from "@/components/maps/liveResponderMapUtils";
 
@@ -1040,6 +1041,46 @@ export const api = {
       createdAt: String(d.createdAt || d.created_at || new Date().toISOString()),
       geojson: d.geojson as OperatingArea["geojson"],
     };
+  },
+
+  async notifications(limit = 40, unreadOnly = false): Promise<NotificationListResponse> {
+    try {
+      const res = await http.get(`/notifications?limit=${limit}&unread_only=${unreadOnly}`);
+      const d = res.data as NotificationListResponse;
+      return {
+        items: Array.isArray(d.items) ? d.items : [],
+        unread_count: Number(d.unread_count ?? 0),
+        total: Number(d.total ?? 0),
+      };
+    } catch {
+      return { items: [], unread_count: 0, total: 0 };
+    }
+  },
+
+  async markNotificationRead(notificationId: string): Promise<number> {
+    const res = await http.post(`/notifications/${notificationId}/read`);
+    return Number((res.data as { unread_count?: number })?.unread_count ?? 0);
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    await http.post("/notifications/read-all");
+  },
+
+  async dismissNotification(notificationId: string): Promise<number> {
+    const res = await http.delete(`/notifications/${notificationId}`);
+    return Number((res.data as { unread_count?: number })?.unread_count ?? 0);
+  },
+
+  async notificationPreferences(): Promise<NotificationPreferences> {
+    const res = await http.get("/notifications/preferences");
+    return res.data as NotificationPreferences;
+  },
+
+  async updateNotificationPreferences(
+    patch: Partial<NotificationPreferences>
+  ): Promise<NotificationPreferences> {
+    const res = await http.put("/notifications/preferences", patch);
+    return res.data as NotificationPreferences;
   },
 };
 

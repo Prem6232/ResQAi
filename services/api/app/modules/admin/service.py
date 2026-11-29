@@ -16,6 +16,7 @@ from app.common.spatial import (
     geojson_to_wkt_polygon,
 )
 from app.core.redis import get_redis_client
+from app.modules.notifications import emit_notifications_safe
 from app.modules.admin.schemas import (
     ResponderAdminOut,
     ResponderAdminUserOut,
@@ -138,6 +139,13 @@ async def approve_or_revoke_responder(
     session.add(audit)
     await session.commit()
     await session.refresh(profile)
+
+    await emit_notifications_safe(
+        session,
+        event_type="responder.approval_changed",
+        payload={"approved": approved, "unit_code": profile.unit_code},
+        explicit_targets=[(profile.user_id, "responder")],
+    )
 
     user_out = None
     if profile.user:
@@ -413,6 +421,12 @@ async def toggle_system_drill_mode(
     session.add(audit)
     await session.commit()
 
+    await emit_notifications_safe(
+        session,
+        event_type="system.drill_mode_changed",
+        payload={"drill_mode": enabled},
+    )
+
     return DrillModeResponse(ok=True, drill_mode=enabled)
 
 
@@ -465,6 +479,12 @@ async def approve_or_revoke_operator(
     )
     await session.commit()
     await session.refresh(op_user)
+    await emit_notifications_safe(
+        session,
+        event_type="operator.approval_changed",
+        payload={"approved": approved, "email": op_user.email},
+        explicit_targets=[(op_user.id, "operator")],
+    )
     return OperatorAdminOut(
         id=op_user.id,
         email=op_user.email,
@@ -513,6 +533,12 @@ async def create_operator_by_admin(
     )
     await session.commit()
     await session.refresh(op_user)
+    await emit_notifications_safe(
+        session,
+        event_type="operator.approval_changed",
+        payload={"approved": True, "email": op_user.email},
+        explicit_targets=[(op_user.id, "operator")],
+    )
     return OperatorAdminOut(
         id=op_user.id,
         email=op_user.email,

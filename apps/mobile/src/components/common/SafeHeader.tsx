@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, Image } from "react-native";
+import { Feather } from "@expo/vector-icons";
 import { COLORS } from "../../theme";
 import { Role } from "../../types";
 import { mobileApi } from "../../services/api";
@@ -8,6 +9,8 @@ interface SafeHeaderProps {
   role: Role;
   subtitle?: string;
   onRoleSwitchPress?: () => void;
+  unreadNotificationsCount?: number;
+  onNotificationsPress?: () => void;
   rightComponent?: React.ReactNode;
 }
 
@@ -15,6 +18,8 @@ export const SafeHeader: React.FC<SafeHeaderProps> = ({
   role,
   subtitle = "Live location on",
   onRoleSwitchPress,
+  unreadNotificationsCount = 0,
+  onNotificationsPress,
   rightComponent,
 }) => {
   const [isBackendLive, setIsBackendLive] = useState<boolean | null>(null);
@@ -91,6 +96,23 @@ export const SafeHeader: React.FC<SafeHeaderProps> = ({
 
       <View style={styles.rightRow}>
         {rightComponent}
+        {onNotificationsPress && (
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={onNotificationsPress}
+            accessibilityLabel="Open notifications"
+            style={styles.bellBtn}
+          >
+            <Feather name="bell" size={18} color={COLORS.textPrimary} />
+            {unreadNotificationsCount > 0 && (
+              <View style={styles.unreadBadge}>
+                <Text style={styles.unreadBadgeText}>
+                  {unreadNotificationsCount > 99 ? "99+" : unreadNotificationsCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           activeOpacity={0.7}
           onPress={onRoleSwitchPress}
@@ -200,6 +222,33 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+  },
+  bellBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadBadge: {
+    position: "absolute",
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: "#E11D48",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unreadBadgeText: {
+    fontSize: 9,
+    fontWeight: "800",
+    color: "#FFFFFF",
   },
   roleBadge: {
     paddingHorizontal: 12,

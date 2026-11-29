@@ -34,6 +34,7 @@ from app.modules.realtime.publisher import (
     broadcast_outbox_event,
     build_public_alert_payload,
 )
+from app.modules.notifications import emit_notifications_safe
 
 logger = logging.getLogger("sentinelgrid.responder.service")
 
@@ -268,6 +269,12 @@ async def get_active_assignments_for_user(db: AsyncSession, user: User) -> List[
                 await broadcast_outbox_event(outbox_ev)
             except Exception as e:
                 logger.warning(f"Failed immediate broadcast for {outbox_ev.event_type}: {e}")
+            await emit_notifications_safe(
+                db,
+                event_type=outbox_ev.event_type,
+                payload=outbox_ev.payload if isinstance(outbox_ev.payload, dict) else {},
+                outbox_event_id=outbox_ev.id,
+            )
 
     return results
 
@@ -343,6 +350,12 @@ async def respond_to_assignment_offer(
                 await broadcast_outbox_event(ev)
             except Exception as e:
                 logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+            await emit_notifications_safe(
+                db,
+                event_type=ev.event_type,
+                payload=ev.payload if isinstance(ev.payload, dict) else {},
+                outbox_event_id=ev.id,
+            )
         raise AppException(400, "OFFER_EXPIRED", "The 90-second acceptance window has expired")
 
     incident_status_changed = False
@@ -442,6 +455,12 @@ async def respond_to_assignment_offer(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for assignment offer response: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
     return build_assignment_response(asg)
 
 async def update_assignment_status_action(
@@ -647,6 +666,12 @@ async def update_assignment_status_action(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
     return build_assignment_response(asg)
 
 async def ingest_responder_location_ping(
@@ -791,6 +816,17 @@ async def append_assignment_notes(
     ))
 
     await db.commit()
+    await emit_notifications_safe(
+        db,
+        event_type="assignment.notes_added",
+        payload={
+            "assignment_id": str(asg.id),
+            "incident_id": str(asg.incident_id),
+            "unit_code": user.full_name or user.email,
+            "title": asg.incident.title if asg.incident else "Incident",
+            "notes": notes,
+        },
+    )
     return build_assignment_response(asg)
 
 async def toggle_duty_status(
@@ -821,6 +857,16 @@ async def toggle_duty_status(
         profile.share_location = bool(share_location)
 
     await db.commit()
+    await emit_notifications_safe(
+        db,
+        event_type="responder.duty_changed",
+        payload={
+            "responder_id": str(profile.id),
+            "unit_code": profile.unit_code,
+            "is_on_duty": profile.is_on_duty,
+            "availability_status": profile.availability_status,
+        },
+    )
     return {
         "isOnDuty": profile.is_on_duty,
         "is_on_duty": profile.is_on_duty,
@@ -872,6 +918,12 @@ async def auto_expire_assignment_offers(db: AsyncSession) -> int:
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
     logger.info(f"Auto-expired {expired_count} pending assignment offer(s)")
     return expired_count
 

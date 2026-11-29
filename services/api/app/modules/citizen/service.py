@@ -13,6 +13,7 @@ from app.core.exceptions import AppException, NotFoundError, ForbiddenError
 from app.core.outbox import create_outbox_event
 from app.common.spatial import haversine_distance, coarsen_coordinates, normalize_legacy_coords_to_bhopal
 from app.modules.realtime.publisher import broadcast_outbox_event, build_public_alert_payload
+from app.modules.notifications import emit_notifications_safe
 from app.models.entities import Report, Incident, IncidentReport, MediaAsset, TrustedContact, User, AuditLog
 from app.modules.media.schemas import MediaAssetResponse
 from app.modules.media.service import get_media_url
@@ -227,6 +228,12 @@ async def create_sos_beacon(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
 
     # Reload with relationships
     stmt = (
@@ -369,6 +376,12 @@ async def create_citizen_report(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
 
     # Reload with relationships
     stmt = (
@@ -489,6 +502,12 @@ async def cancel_citizen_report(
         await broadcast_outbox_event(outbox_ev)
     except Exception as e:
         logger.warning(f"Failed immediate broadcast for report.cancelled: {e}")
+    await emit_notifications_safe(
+        db,
+        event_type=outbox_ev.event_type,
+        payload=outbox_ev.payload if isinstance(outbox_ev.payload, dict) else {},
+        outbox_event_id=outbox_ev.id,
+    )
     await db.refresh(report)
 
     # Re-query
@@ -572,6 +591,21 @@ async def update_citizen_report_location(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
+    await emit_notifications_safe(
+        db,
+        event_type="report.location_updated",
+        payload={
+            "report_id": str(report.id),
+            "incident_id": str(report.incident_links[0].incident_id) if report.incident_links else None,
+            "location_label": report.location_label,
+        },
+    )
 
     return build_report_response(report)
 

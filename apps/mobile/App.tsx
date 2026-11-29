@@ -14,6 +14,8 @@ import {
   TrustedContact,
   UserProfile,
   GeoPoint,
+  NotificationItem,
+  NotificationPreferences,
 } from "./src/types";
 
 import { mobileApi } from "./src/services/api";
@@ -24,6 +26,12 @@ import {
   AvailableAppUpdate,
   checkForAppUpdate,
 } from "./src/services/appUpdater";
+import {
+  registerForPushNotifications,
+  unregisterPushNotifications,
+  subscribeNotificationResponses,
+  triggerLocalAlertNotification,
+} from "./src/services/notifications";
 
 import { SafeHeader } from "./src/components/common/SafeHeader";
 import { BottomNav, CitizenTab, ResponderTab } from "./src/components/common/BottomNav";
@@ -31,6 +39,7 @@ import { RoleSwitcherModal } from "./src/components/common/RoleSwitcher";
 import { ReportWizardModal } from "./src/components/modals/ReportWizardModal";
 import { PermissionsModal } from "./src/components/modals/PermissionsModal";
 import { AppUpdateModal } from "./src/components/modals/AppUpdateModal";
+import { NotificationInboxModal } from "./src/components/modals/NotificationInboxModal";
 import { AuthScreen } from "./src/screens/auth/AuthScreen";
 
 // Screens for Citizen and Responder
@@ -93,6 +102,40 @@ export default function App() {
 
   const [roleModalVisible, setRoleModalVisible] = useState(false);
   const [reportWizardVisible, setReportWizardVisible] = useState(false);
+  const [notificationsVisible, setNotificationsVisible] = useState(false);
+  const [notificationsList, setNotificationsList] = useState<NotificationItem[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>({
+    push_enabled: true,
+    incident_updates_enabled: true,
+    nearby_alerts_enabled: true,
+    trusted_contact_alerts_enabled: true,
+    critical_override_locked: true,
+  });
+
+  const refreshNotifications = useCallback(async () => {
+    const [inbox, prefs] = await Promise.all([
+      mobileApi.getNotifications(50, false),
+      mobileApi.getNotificationPreferences(),
+    ]);
+    setNotificationsList(inbox.items);
+    setUnreadNotificationsCount(inbox.unreadCount);
+    setNotificationPrefs(prefs);
+  }, []);
+
+  const navigateFromNotificationData = useCallback(
+    (data?: Record<string, any>) => {
+      const target = String(data?.target_screen || "");
+      if (target === "citizen_alerts") {
+        setCitizenTab("alerts");
+      } else if (target === "citizen_reports") {
+        setCitizenTab("reports");
+      } else if (target.startsWith("responder_")) {
+        setResponderTab("feed");
+      }
+    },
+    []
+  );
 
   // Real Hardware GPS Location State — unlocked and updated in real-time
   const [deviceLocation, setDeviceLocation] = useState<GeoPoint>(BHOPAL_CITY_FALLBACK);
@@ -163,6 +206,7 @@ export default function App() {
   };
 
   const handleLogout = useCallback(() => {
+    void unregisterPushNotifications();
     mobileRealtime.disconnect();
     mobileApi.logout();
     setCurrentUser(null);
@@ -175,6 +219,8 @@ export default function App() {
     setReports([]);
     setFeaturedJob(null);
     setResolvedJobs([]);
+    setNotificationsList([]);
+    setUnreadNotificationsCount(0);
   }, []);
 
   useEffect(() => {
@@ -274,10 +320,36 @@ export default function App() {
     }
 
     refreshRoleData(role, deviceLocationRef.current);
+    void refreshNotifications();
+    void registerForPushNotifications();
     mobileRealtime.connect();
+
+    const unsubscribeTap = subscribeNotificationResponses((data) => {
+      navigateFromNotificationData(data);
+      const nid = data?.notification_id ? String(data.notification_id) : "";
+      if (nid) {
+        void mobileApi.markNotificationRead(nid).then(setUnreadNotificationsCount);
+      }
+      void refreshNotifications();
+    });
 
     const unsubscribe = mobileRealtime.subscribe((event) => {
       console.log("Realtime event received on mobile:", event);
+      if (event.type === "notification.created" && event.payload) {
+        const incoming = event.payload as NotificationItem;
+        setNotificationsList((prev) => [incoming, ...prev.filter((n) => n.id !== incoming.id)]);
+        setUnreadNotificationsCount((c) => c + 1);
+        if (incoming.priority === "critical" || incoming.priority === "high") {
+          void triggerLocalAlertNotification({
+            title: incoming.title,
+            body: incoming.body,
+            priority: incoming.priority,
+            category: incoming.category,
+            data: { ...(incoming.data || {}), notification_id: incoming.id },
+          });
+        }
+        return;
+      }
       if (role === "citizen") {
         mobileApi.getCitizenReports().then(setReports);
         mobileApi.getNearbyAlerts(deviceLocationRef.current).then(setAlerts);
@@ -292,6 +364,7 @@ export default function App() {
     });
 
     return () => {
+      unsubscribeTap();
       unsubscribe();
       mobileRealtime.disconnect();
     };
@@ -598,6 +671,8 @@ export default function App() {
         <SafeHeader
           role={role}
           subtitle={headerSubtitle}
+          unreadNotificationsCount={unreadNotificationsCount}
+          onNotificationsPress={() => setNotificationsVisible(true)}
           onRoleSwitchPress={() => setRoleModalVisible(true)}
         />
 
@@ -640,6 +715,41 @@ export default function App() {
           onComplete={() => {
             setPermissionsModalVisible(false);
             void syncGpsTracking();
+          }}
+        />
+
+        {/* Notification Inbox & Preferences Modal */}
+        <NotificationInboxModal
+          visible={notificationsVisible}
+          notifications={notificationsList}
+          unreadCount={unreadNotificationsCount}
+          preferences={notificationPrefs}
+          onClose={() => setNotificationsVisible(false)}
+          onRefresh={() => void refreshNotifications()}
+          onMarkRead={(item) => {
+            setNotificationsList((prev) =>
+              prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
+            );
+            if (!item.is_read) {
+              setUnreadNotificationsCount((c) => Math.max(0, c - 1));
+              void mobileApi.markNotificationRead(item.id).then(setUnreadNotificationsCount);
+            }
+            setNotificationsVisible(false);
+            navigateFromNotificationData(item.data);
+          }}
+          onMarkAllRead={() => {
+            setNotificationsList((prev) => prev.map((n) => ({ ...n, is_read: true })));
+            setUnreadNotificationsCount(0);
+            void mobileApi.markAllNotificationsRead();
+          }}
+          onDismiss={(id) => {
+            setNotificationsList((prev) => prev.filter((n) => n.id !== id));
+            void mobileApi.dismissNotification(id).then(setUnreadNotificationsCount);
+          }}
+          onUpdatePreferences={async (patch) => {
+            setNotificationPrefs((prev) => ({ ...prev, ...patch }));
+            const updated = await mobileApi.updateNotificationPreferences(patch);
+            setNotificationPrefs(updated);
           }}
         />
 

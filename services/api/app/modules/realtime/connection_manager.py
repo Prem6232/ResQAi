@@ -50,6 +50,7 @@ class ConnectionManager:
 
         user_role = user.role.lower()
         user_id_str = str(user.id)
+        channels.add(f"user:{user_id_str}")
 
         if user_role in ["operator", "admin"]:
             channels.add("operator:all")

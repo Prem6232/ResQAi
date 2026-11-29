@@ -23,6 +23,7 @@ from app.modules.realtime.publisher import (
     broadcast_outbox_event,
     build_public_alert_payload,
 )
+from app.modules.notifications import emit_notifications_safe
 from app.models.entities import (
     Incident,
     IncidentReport,
@@ -546,6 +547,12 @@ async def advance_incident_state(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
     refetch = (
         select(Incident)
         .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
@@ -740,6 +747,12 @@ async def merge_reports_action(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
     return target_incident
 
 async def split_report_action(
@@ -906,6 +919,12 @@ async def split_report_action(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
 
     refetch = (
         select(Incident)
@@ -1001,6 +1020,12 @@ async def override_ai_assessment_action(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
     refetch = (
         select(Incident)
         .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
@@ -1559,6 +1584,12 @@ async def dispatch_responder_offer(
             await broadcast_outbox_event(ev)
         except Exception as e:
             logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+        await emit_notifications_safe(
+            db,
+            event_type=ev.event_type,
+            payload=ev.payload if isinstance(ev.payload, dict) else {},
+            outbox_event_id=ev.id,
+        )
 
     load_stmt = (
         select(Assignment)

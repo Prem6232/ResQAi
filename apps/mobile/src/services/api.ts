@@ -12,6 +12,8 @@ import {
   MapResponderItem,
   GeoPoint,
   UserProfile,
+  NotificationItem,
+  NotificationPreferences,
 } from "../types";
 
 let currentAccessToken: string | null = null;
@@ -954,5 +956,114 @@ export const mobileApi = {
         ],
       };
     }
+  },
+
+  // 8. Notification Inbox, Device Tokens & Preferences
+  async getNotifications(
+    limit = 50,
+    unreadOnly = false
+  ): Promise<{ items: NotificationItem[]; unreadCount: number; total: number }> {
+    try {
+      const res = await this.request<{
+        items?: NotificationItem[];
+        unread_count?: number;
+        total?: number;
+      }>(`/notifications?limit=${limit}&unread_only=${unreadOnly}`);
+      return {
+        items: res.items || [],
+        unreadCount: Number(res.unread_count ?? 0),
+        total: Number(res.total ?? (res.items || []).length),
+      };
+    } catch {
+      return { items: [], unreadCount: 0, total: 0 };
+    }
+  },
+
+  async markNotificationRead(notificationId: string): Promise<number> {
+    try {
+      const res = await this.request<{ unread_count?: number }>(
+        `/notifications/${notificationId}/read`,
+        { method: "POST" }
+      );
+      return Number(res.unread_count ?? 0);
+    } catch {
+      return 0;
+    }
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    try {
+      await this.request("/notifications/read-all", { method: "POST" });
+    } catch {
+      // ignore
+    }
+  },
+
+  async dismissNotification(notificationId: string): Promise<number> {
+    try {
+      const res = await this.request<{ unread_count?: number }>(
+        `/notifications/${notificationId}`,
+        { method: "DELETE" }
+      );
+      return Number(res.unread_count ?? 0);
+    } catch {
+      return 0;
+    }
+  },
+
+  async registerDevicePushToken(
+    token: string,
+    platform = "android",
+    provider = "fcm",
+    deviceName?: string
+  ): Promise<void> {
+    if (!currentAccessToken) return;
+    try {
+      await this.request("/notifications/devices", {
+        method: "POST",
+        body: JSON.stringify({
+          token,
+          platform,
+          provider,
+          device_name: deviceName,
+        }),
+      });
+    } catch (e) {
+      console.warn("Device token registration failed:", e);
+    }
+  },
+
+  async unregisterDevicePushToken(token?: string): Promise<void> {
+    try {
+      await this.request("/notifications/devices/unregister", {
+        method: "POST",
+        body: token ? JSON.stringify({ token }) : "{}",
+      });
+    } catch {
+      // ignore during logout
+    }
+  },
+
+  async getNotificationPreferences(): Promise<NotificationPreferences> {
+    try {
+      return await this.request<NotificationPreferences>("/notifications/preferences");
+    } catch {
+      return {
+        push_enabled: true,
+        incident_updates_enabled: true,
+        nearby_alerts_enabled: true,
+        trusted_contact_alerts_enabled: true,
+        critical_override_locked: true,
+      };
+    }
+  },
+
+  async updateNotificationPreferences(
+    prefs: Partial<NotificationPreferences>
+  ): Promise<NotificationPreferences> {
+    return this.request<NotificationPreferences>("/notifications/preferences", {
+      method: "PUT",
+      body: JSON.stringify(prefs),
+    });
   },
 };

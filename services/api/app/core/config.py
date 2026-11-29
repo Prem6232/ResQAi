@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     MOBILE_OTA_BUNDLE_URL: str = "https://github.com/Prem6232/ResQAi/releases/download/ota-latest/ota-bundle-android.zip"
     MOBILE_APK_DOWNLOAD_URL: str = "https://github.com/Prem6232/ResQAi/releases/latest/download/ResQAi-mobile.apk"
 
+    # Push Notifications ($0 Firebase Cloud Messaging HTTP v1 + optional Expo Push token)
+    FCM_SERVICE_ACCOUNT_JSON: str = ""
+    EXPO_PUSH_ACCESS_TOKEN: str = ""
+
     # CORS (explicit allowlist in production; localhost regex added in development middleware)
     CORS_ORIGINS: Union[List[str], str] = [
         "https://res-q-ai-coral.vercel.app",

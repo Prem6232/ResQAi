@@ -21,6 +21,8 @@ env/
 .env
 .env.local
 .env.*.local
+apps/mobile/android/app/google-services.json
+*firebase-adminsdk*.json
 
 # IDE
 .vscode/

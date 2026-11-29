@@ -17,6 +17,22 @@ jest.mock("expo-updates", () => ({
   reloadAsync: () => mockReloadAsync(),
 }));
 
+const mockScheduleNotificationAsync = jest.fn(async () => "notif-id-1");
+jest.mock("expo-notifications", () => ({
+  AndroidImportance: { MAX: 5, HIGH: 4 },
+  AndroidNotificationVisibility: { PUBLIC: 1 },
+  AndroidNotificationPriority: { MAX: "max", HIGH: "high", DEFAULT: "default" },
+  setNotificationHandler: jest.fn(),
+  setNotificationChannelAsync: jest.fn(async () => undefined),
+  getPermissionsAsync: jest.fn(async () => ({ status: "granted" })),
+  requestPermissionsAsync: jest.fn(async () => ({ status: "granted" })),
+  getDevicePushTokenAsync: jest.fn(async () => ({ data: "fcm-device-token-123" })),
+  getExpoPushTokenAsync: jest.fn(async () => ({ data: "ExponentPushToken[test]" })),
+  scheduleNotificationAsync: () => mockScheduleNotificationAsync(),
+  getLastNotificationResponseAsync: jest.fn(async () => null),
+  addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+}));
+
 jest.mock("@expo/vector-icons", () => {
   const mockReact = require("react");
   const { Text: mockText } = require("react-native");
@@ -539,5 +555,56 @@ describe("Mobile UI Screens & App Integration Tests", () => {
       expect(mockFetchUpdateAsync).toHaveBeenCalled();
       expect(mockReloadAsync).toHaveBeenCalled();
     });
+  });
+
+  it("renders notification inbox & preferences modal cleanly and marks alerts read", async () => {
+    const { NotificationInboxModal } = require("../src/components/modals/NotificationInboxModal");
+    const onMarkRead = jest.fn();
+    const onMarkAllRead = jest.fn();
+    const onUpdatePreferences = jest.fn(async () => undefined);
+
+    await render(
+      <NotificationInboxModal
+        visible={true}
+        notifications={[
+          {
+            id: "n-1",
+            event_type: "sos.trusted_contact",
+            category: "sos",
+            priority: "critical",
+            title: "EMERGENCY SOS: Aarav",
+            body: "Aarav triggered an SOS beacon near Hostel B.",
+            is_read: false,
+            created_at: new Date().toISOString(),
+          },
+        ]}
+        unreadCount={1}
+        preferences={{
+          push_enabled: true,
+          incident_updates_enabled: true,
+          nearby_alerts_enabled: true,
+          trusted_contact_alerts_enabled: true,
+          critical_override_locked: true,
+        }}
+        onClose={jest.fn()}
+        onRefresh={jest.fn()}
+        onMarkRead={onMarkRead}
+        onMarkAllRead={onMarkAllRead}
+        onDismiss={jest.fn()}
+        onUpdatePreferences={onUpdatePreferences}
+      />
+    );
+
+    expect(screen.getByText("Notifications")).toBeTruthy();
+    expect(screen.getByText("EMERGENCY SOS: Aarav")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("Mark all read"));
+    expect(onMarkAllRead).toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText("EMERGENCY SOS: Aarav"));
+    expect(onMarkRead).toHaveBeenCalledWith(expect.objectContaining({ id: "n-1" }));
+
+    await fireEvent.press(screen.getByText("Preferences"));
+    expect(screen.getByText("Background Push Notifications")).toBeTruthy();
   });
 });

@@ -110,6 +110,17 @@ async def async_relay_outbox_events(batch_size: int = 50) -> int:
                 except Exception as b_err:
                     logger.warning(f"Realtime broadcast for outbox event {ev_row.id} failed: {b_err}")
 
+                try:
+                    from app.modules.notifications import emit_notifications_safe
+                    await emit_notifications_safe(
+                        finalize_session,
+                        event_type=ev_row.event_type,
+                        payload=ev_row.payload if isinstance(ev_row.payload, dict) else {},
+                        outbox_event_id=ev_row.id,
+                    )
+                except Exception as n_err:
+                    logger.warning(f"Notification fanout for outbox event {ev_row.id} failed: {n_err}")
+
         if not ai_triggered:
             break
 

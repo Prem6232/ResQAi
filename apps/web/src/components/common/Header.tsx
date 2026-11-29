@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
+import { NotificationBell } from "./NotificationBell";
 
 export function MobileHeader({
   brand = "ResQAI",
@@ -23,6 +24,7 @@ export function MobileHeader({
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {right}
+        <NotificationBell />
         <Badge className="whitespace-nowrap bg-black/5 text-ink-700">{role}</Badge>
       </div>
     </header>

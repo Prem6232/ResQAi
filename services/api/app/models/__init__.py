@@ -7,6 +7,7 @@ from app.models.assignment import Assignment, AssignmentEvent
 from app.models.ai_assessment import AIAssessment
 from app.models.outbox import OutboxEvent
 from app.models.audit import AuditLog
+from app.models.notification import Notification, DevicePushToken, NotificationPreference
 
 __all__ = [
     "User",
@@ -23,4 +24,7 @@ __all__ = [
     "AIAssessment",
     "OutboxEvent",
     "AuditLog",
+    "Notification",
+    "DevicePushToken",
+    "NotificationPreference",
 ]
