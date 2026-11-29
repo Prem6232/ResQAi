@@ -72,9 +72,6 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # 1 hour access token TTL
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     OPERATOR_INVITE_CODE: str = ""
-    BOOTSTRAP_ADMIN_EMAIL: str = ""
-    BOOTSTRAP_ADMIN_PASSWORD: str = ""
-    BOOTSTRAP_ADMIN_NAME: str = "Platform Administrator"
 
     # CORS (explicit allowlist in production; localhost regex added in development middleware)
     CORS_ORIGINS: Union[List[str], str] = [

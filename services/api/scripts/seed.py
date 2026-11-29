@@ -34,9 +34,9 @@ async def seed_database() -> None:
     """
     from app.core.config import settings
 
-    admin_email = (os.getenv("BOOTSTRAP_ADMIN_EMAIL") or settings.BOOTSTRAP_ADMIN_EMAIL or "").strip().lower()
-    admin_password = (os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or settings.BOOTSTRAP_ADMIN_PASSWORD or "").strip()
-    admin_name = (os.getenv("BOOTSTRAP_ADMIN_NAME") or settings.BOOTSTRAP_ADMIN_NAME or "Platform Administrator").strip()
+    admin_email = (os.getenv("BOOTSTRAP_ADMIN_EMAIL") or "").strip().lower()
+    admin_password = (os.getenv("BOOTSTRAP_ADMIN_PASSWORD") or "").strip()
+    admin_name = (os.getenv("BOOTSTRAP_ADMIN_NAME") or "Platform Administrator").strip()
 
     if not admin_email or not admin_password:
         print("[SKIP] No dummy data seeded. Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD to create an initial admin.")

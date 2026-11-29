@@ -243,27 +243,3 @@ def test_admin_operator_listing_creation_and_approval():
     assert created_out.email == "new-op@bhopal.in"
     assert any(isinstance(o, AuditLog) and o.action == "CREATE_OPERATOR" for o in create_db.added)
 
-
-def test_bootstrap_admin_startup_creates_admin_when_configured(monkeypatch):
-    from contextlib import asynccontextmanager
-    from app.main import _ensure_bootstrap_admin
-
-    monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_EMAIL", "mainadmin@resqai.org")
-    monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_PASSWORD", "BootstrapPass123!")
-    monkeypatch.setattr(settings, "BOOTSTRAP_ADMIN_NAME", "Main Admin")
-
-    db = _FakeAsyncSession(execute_results=[_ScalarResult(None)])
-
-    @asynccontextmanager
-    async def _fake_session_local():
-        yield db
-
-    with patch("app.core.database.AsyncSessionLocal", _fake_session_local):
-        _drive(_ensure_bootstrap_admin())
-
-    created_admin = next(o for o in db.added if isinstance(o, User))
-    assert created_admin.email == "mainadmin@resqai.org"
-    assert created_admin.role == "admin"
-    assert created_admin.is_active is True
-    assert any(isinstance(o, AuditLog) and o.action == "BOOTSTRAP_ADMIN_CREATED" for o in db.added)
-
