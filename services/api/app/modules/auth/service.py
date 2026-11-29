@@ -27,6 +27,8 @@ from app.core.exceptions import (
 from app.models.entities import User, ResponderProfile, AuditLog
 from app.modules.auth.schemas import (
     RegisterPayload,
+    OperatorAccessRequestPayload,
+    OperatorAccessResponse,
     LoginPayload,
     UserProfileResponse,
     TokenResponse,
@@ -125,7 +127,18 @@ async def register_user(db: AsyncSession, payload: RegisterPayload) -> TokenResp
     )
 
     if payload.role == "responder":
-        unit_code = f"RES-{uuid.uuid4().hex[:4].upper()}"
+        requested_code = (payload.unit_code or payload.unitCode or "").strip().upper()
+        unit_code = requested_code or f"RES-{uuid.uuid4().hex[:4].upper()}"
+        if requested_code:
+            existing_unit = (
+                await db.execute(select(ResponderProfile).where(ResponderProfile.unit_code == unit_code))
+            ).scalar_one_or_none()
+            if existing_unit:
+                raise AppException(
+                    code="UNIT_CODE_ALREADY_EXISTS",
+                    message=f"Responder unit code '{unit_code}' is already registered.",
+                    status_code=400,
+                )
         responder_profile = ResponderProfile(
             user=user,
             unit_code=unit_code,
@@ -164,6 +177,70 @@ async def register_user(db: AsyncSession, payload: RegisterPayload) -> TokenResp
     await store_refresh_token(str(loaded_user.id), refresh_jti, db=db)
 
     return build_token_response(loaded_user, access_token, refresh_token_str, expires_at)
+
+
+async def request_operator_access(
+    db: AsyncSession,
+    payload: OperatorAccessRequestPayload,
+) -> OperatorAccessResponse:
+    """
+    Create an operator onboarding account. Unless a configured OPERATOR_INVITE_CODE matches,
+    the account starts inactive (is_active=False) and emits an audit entry for Admin approval.
+    """
+    import hmac
+    from app.core.config import settings
+
+    existing_res = await db.execute(select(User).where(User.email == payload.email))
+    if existing_res.scalar_one_or_none():
+        raise AppException(
+            code="EMAIL_ALREADY_EXISTS",
+            message=f"An account with email '{payload.email}' already exists.",
+            status_code=400,
+        )
+
+    expected_invite = (settings.OPERATOR_INVITE_CODE or "").strip()
+    provided_invite = (payload.invite_code or "").strip()
+    auto_activate = bool(expected_invite and provided_invite and hmac.compare_digest(provided_invite, expected_invite))
+
+    full_name = (payload.full_name or payload.name or payload.email.split("@")[0]).strip()
+    user = User(
+        email=payload.email,
+        hashed_password=get_password_hash(payload.password),
+        full_name=full_name,
+        phone=payload.phone,
+        role="operator",
+        is_active=auto_activate,
+    )
+    db.add(user)
+    await db.flush()
+
+    audit = AuditLog(
+        user_id=user.id,
+        actor_email=user.email,
+        action="OPERATOR_ACCESS_INVITED" if auto_activate else "OPERATOR_ACCESS_REQUESTED",
+        target_entity="User",
+        target_id=str(user.id),
+        details={
+            "campus_code": payload.campus_code,
+            "desk_code": payload.desk_code,
+            "auto_activated": auto_activate,
+        },
+    )
+    db.add(audit)
+    await db.commit()
+
+    return OperatorAccessResponse(
+        ok=True,
+        pendingApproval=not auto_activate,
+        pending_approval=not auto_activate,
+        status="active" if auto_activate else "pending_approval",
+        message=(
+            "Operator account activated. You may sign in immediately."
+            if auto_activate
+            else "Operator registration submitted. An administrator must approve and activate your account before you can sign in."
+        ),
+        userId=str(user.id),
+    )
 
 async def login_user(
     db: AsyncSession,

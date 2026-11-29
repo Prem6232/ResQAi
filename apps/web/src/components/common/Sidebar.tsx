@@ -26,7 +26,7 @@ export function CommandSidebar({ mode }: { mode: "operator" | "admin" }) {
         ]
       : [
           { to: routes.admin.home, label: "Admin home", icon: LayoutDashboard },
-          { to: routes.admin.responders, label: "Responder approval", icon: Users },
+          { to: routes.admin.responders, label: "Responder & Operator approval", icon: Users },
           { to: routes.admin.geofence, label: "Operating areas", icon: Map },
           { to: routes.admin.audit, label: "Security audit", icon: Shield },
           { to: routes.admin.analytics, label: "Analytics", icon: FileSearch },

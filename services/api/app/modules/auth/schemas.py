@@ -10,6 +10,8 @@ class RegisterPayload(BaseModel):
     role: str = Field(default="citizen", description="Role: 'citizen' or 'responder'")
     responder_type: Optional[str] = Field(default="campus_security", description="Subtype if responder")
     capabilities: Optional[List[str]] = Field(default_factory=lambda: ["first_aid"])
+    unit_code: Optional[str] = None
+    unitCode: Optional[str] = None
     campus_code: Optional[str] = None
     campusCode: Optional[str] = None
 
@@ -19,7 +21,48 @@ class RegisterPayload(BaseModel):
         if isinstance(data, dict):
             if not data.get("full_name") and data.get("name"):
                 data["full_name"] = data["name"]
+            if not data.get("unit_code") and data.get("unitCode"):
+                data["unit_code"] = data["unitCode"]
+            if not data.get("campus_code") and data.get("campusCode"):
+                data["campus_code"] = data["campusCode"]
         return data
+
+
+class OperatorAccessRequestPayload(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=8, description="Minimum 8 characters")
+    full_name: Optional[str] = None
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    campus_code: Optional[str] = None
+    campusCode: Optional[str] = None
+    desk_code: Optional[str] = None
+    deskCode: Optional[str] = None
+    invite_code: Optional[str] = None
+    inviteCode: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("full_name") and data.get("name"):
+                data["full_name"] = data["name"]
+            if not data.get("campus_code") and data.get("campusCode"):
+                data["campus_code"] = data["campusCode"]
+            if not data.get("desk_code") and data.get("deskCode"):
+                data["desk_code"] = data["deskCode"]
+            if not data.get("invite_code") and data.get("inviteCode"):
+                data["invite_code"] = data["inviteCode"]
+        return data
+
+
+class OperatorAccessResponse(BaseModel):
+    ok: bool = True
+    pendingApproval: bool = True
+    pending_approval: bool = True
+    status: str = "pending_approval"
+    message: str
+    userId: str
 
 class LoginPayload(BaseModel):
     email: EmailStr
@@ -56,8 +99,8 @@ class UserProfileResponse(BaseModel):
     activeRole: str # Mirror for frontend SessionUser
     phone: Optional[str] = None
     is_active: bool = True
-    campus_name: str = "Northridge Campus (synthetic)"
-    campusName: str = "Northridge Campus (synthetic)"
+    campus_name: str = "Bhopal Metro Grid"
+    campusName: str = "Bhopal Metro Grid"
     is_approved: Optional[bool] = None
     responder_profile: Optional[ResponderProfileSummary] = None
 

@@ -257,7 +257,10 @@ export const mobileApi = {
     fullName: string;
     role: Role;
     phone?: string;
+    campusCode?: string;
     unitCode?: string;
+    responderType?: string;
+    capabilities?: string[];
   }): Promise<{ accessToken: string; user: UserProfile }> {
     const res = await this.request<{
       access_token: string;
@@ -271,11 +274,21 @@ export const mobileApi = {
         email: payload.email.trim(),
         password: payload.password,
         full_name: payload.fullName.trim(),
+        fullName: payload.fullName.trim(),
         name: payload.fullName.trim(),
         role: payload.role,
         phone: payload.phone?.trim() || undefined,
-        responder_type: payload.role === "responder" ? "campus_security" : undefined,
-        capabilities: payload.role === "responder" ? ["first_aid", "security_patrol", "rescue"] : undefined,
+        campus_code: payload.campusCode?.trim() || undefined,
+        campusCode: payload.campusCode?.trim() || undefined,
+        unit_code: payload.role === "responder" ? payload.unitCode?.trim() || undefined : undefined,
+        unitCode: payload.role === "responder" ? payload.unitCode?.trim() || undefined : undefined,
+        responder_type: payload.role === "responder" ? payload.responderType || "campus_security" : undefined,
+        capabilities:
+          payload.role === "responder"
+            ? payload.capabilities && payload.capabilities.length > 0
+              ? payload.capabilities
+              : ["first_aid", "security_patrol"]
+            : undefined,
       }),
     });
 
@@ -292,11 +305,41 @@ export const mobileApi = {
       name: payload.fullName,
       role: payload.role,
       phone: payload.phone,
-      campusName: "Bhopal Emergency Zone",
+      campusName: rawUser.campus_name || rawUser.campusName || "Bhopal Metro Grid",
     };
 
     notifyConnection(true);
     return { accessToken: token, user: currentUser };
+  },
+
+  async requestOperatorAccess(payload: {
+    email: string;
+    password: string;
+    fullName: string;
+    phone?: string;
+    campusCode?: string;
+    deskCode?: string;
+    inviteCode?: string;
+  }): Promise<{
+    ok: boolean;
+    pendingApproval: boolean;
+    status: string;
+    message: string;
+    userId?: string;
+  }> {
+    return this.request("/auth/operator-access-request", {
+      method: "POST",
+      body: JSON.stringify({
+        email: payload.email.trim(),
+        password: payload.password,
+        fullName: payload.fullName.trim(),
+        full_name: payload.fullName.trim(),
+        phone: payload.phone?.trim() || undefined,
+        campusCode: payload.campusCode?.trim() || undefined,
+        deskCode: payload.deskCode?.trim() || undefined,
+        inviteCode: payload.inviteCode?.trim() || undefined,
+      }),
+    });
   },
 
   logout(): void {

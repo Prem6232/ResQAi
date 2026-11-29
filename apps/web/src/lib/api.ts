@@ -1,5 +1,12 @@
 import type { Assignment, AssignmentStatus } from "@/types/assignment";
-import type { LoginPayload, RegisterPayload, SessionUser } from "@/types/auth";
+import type {
+  CreateOperatorPayload,
+  LoginPayload,
+  OperatorAccessResponse,
+  OperatorAdminAccount,
+  RegisterPayload,
+  SessionUser,
+} from "@/types/auth";
 import type { GeoPoint, Role } from "@/types/common";
 import type { Incident, IncidentCategory, IncidentStatus, IncidentStatusEvent, Urgency } from "@/types/incident";
 import type { MediaAsset, Report } from "@/types/report";
@@ -339,21 +346,50 @@ export const api = {
   },
 
   async register(payload: RegisterPayload) {
-    const res = await http.post("/auth/register", {
+    const role = payload.role === "responder" ? "responder" : "citizen";
+    const body: Record<string, unknown> = {
       email: payload.email,
       password: payload.password,
       full_name: payload.name,
       fullName: payload.name,
-      role: "citizen",
-    });
+      role,
+    };
+    if (payload.phone?.trim()) {
+      body.phone = payload.phone.trim();
+    }
+    if (payload.campusCode?.trim()) {
+      body.campus_code = payload.campusCode.trim();
+      body.campusCode = payload.campusCode.trim();
+    }
+    if (role === "responder") {
+      if (payload.unitCode?.trim()) {
+        body.unit_code = payload.unitCode.trim();
+        body.unitCode = payload.unitCode.trim();
+      }
+      if (payload.responderType) {
+        body.responder_type = payload.responderType;
+        body.responderType = payload.responderType;
+      }
+      if (payload.capabilities && payload.capabilities.length > 0) {
+        body.capabilities = payload.capabilities;
+      }
+    }
+    const res = await http.post("/auth/register", body);
     const data = res.data;
+    const isApproved =
+      typeof data.user.isApproved === "boolean"
+        ? data.user.isApproved
+        : typeof data.user.is_approved === "boolean"
+          ? data.user.is_approved
+          : role !== "responder";
     const user: SessionUser = {
       id: String(data.user.id),
       name: data.user.fullName || data.user.full_name || data.user.name || data.user.email,
       email: data.user.email,
       roles: data.user.roles || [data.user.role],
       activeRole: data.user.activeRole || data.user.role,
-      campusName: "Bhopal Metropolitan Area",
+      campusName: data.user.campusName || data.user.campus_name || "Bhopal Metro Grid",
+      isApproved,
     };
     return {
       user,
@@ -362,6 +398,30 @@ export const api = {
         refreshToken: data.refresh_token || data.refreshToken,
         expiresAt: Date.now() + (data.expires_in || 1800) * 1000,
       },
+    };
+  },
+
+  async requestOperatorAccess(payload: RegisterPayload): Promise<OperatorAccessResponse> {
+    const res = await http.post("/auth/operator-access-request", {
+      email: payload.email,
+      password: payload.password,
+      fullName: payload.name,
+      full_name: payload.name,
+      phone: payload.phone?.trim() || undefined,
+      campusCode: payload.campusCode?.trim() || undefined,
+      campus_code: payload.campusCode?.trim() || undefined,
+      deskCode: payload.deskCode?.trim() || undefined,
+      desk_code: payload.deskCode?.trim() || undefined,
+      inviteCode: payload.inviteCode?.trim() || undefined,
+      invite_code: payload.inviteCode?.trim() || undefined,
+    });
+    const d = res.data as RawRecord;
+    return {
+      ok: Boolean(d.ok ?? true),
+      pendingApproval: Boolean(d.pendingApproval ?? d.pending_approval ?? true),
+      status: String(d.status || "pending_approval"),
+      message: String(d.message || "Operator access request submitted for admin approval."),
+      userId: d.userId || d.user_id ? String(d.userId || d.user_id) : undefined,
     };
   },
 
@@ -545,6 +605,50 @@ export const api = {
   async adminResponders(): Promise<ResponderProfile[]> {
     const res = await http.get("/admin/responders");
     return (Array.isArray(res.data) ? res.data : []).map((r: RawRecord) => mapResponderProfile(r));
+  },
+
+  async adminOperators(): Promise<OperatorAdminAccount[]> {
+    const res = await http.get("/admin/operators");
+    return (Array.isArray(res.data) ? res.data : []).map((o: RawRecord) => ({
+      id: String(o.id),
+      email: String(o.email),
+      fullName: String(o.fullName || o.full_name || o.email),
+      phone: o.phone ? String(o.phone) : null,
+      isActive: Boolean(o.isActive ?? o.is_active ?? false),
+      createdAt: o.createdAt || o.created_at ? String(o.createdAt || o.created_at) : null,
+    }));
+  },
+
+  async createAdminOperator(payload: CreateOperatorPayload): Promise<OperatorAdminAccount> {
+    const res = await http.post("/admin/operators", {
+      email: payload.email,
+      fullName: payload.fullName,
+      full_name: payload.fullName,
+      phone: payload.phone?.trim() || undefined,
+      password: payload.password,
+    });
+    const o = res.data as RawRecord;
+    return {
+      id: String(o.id),
+      email: String(o.email),
+      fullName: String(o.fullName || o.full_name || o.email),
+      phone: o.phone ? String(o.phone) : null,
+      isActive: Boolean(o.isActive ?? o.is_active ?? true),
+      createdAt: o.createdAt || o.created_at ? String(o.createdAt || o.created_at) : null,
+    };
+  },
+
+  async approveAdminOperator(operatorId: string, approved: boolean): Promise<OperatorAdminAccount> {
+    const res = await http.post(`/admin/operators/${operatorId}/approve`, { approved });
+    const o = res.data as RawRecord;
+    return {
+      id: String(o.id),
+      email: String(o.email),
+      fullName: String(o.fullName || o.full_name || o.email),
+      phone: o.phone ? String(o.phone) : null,
+      isActive: Boolean(o.isActive ?? o.is_active ?? approved),
+      createdAt: o.createdAt || o.created_at ? String(o.createdAt || o.created_at) : null,
+    };
   },
 
   async toggleDrillMode(enabled: boolean): Promise<{ ok: boolean; drillMode: boolean }> {

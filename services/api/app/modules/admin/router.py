@@ -15,6 +15,9 @@ from app.modules.admin.schemas import (
     AuditLogListResponse,
     DrillModeRequest,
     DrillModeResponse,
+    OperatorAdminOut,
+    OperatorCreateRequest,
+    OperatorApprovalRequest,
 )
 from app.modules.admin import service
 
@@ -135,6 +138,61 @@ async def toggle_drill_mode(
     return await service.toggle_system_drill_mode(
         session=db,
         enabled=payload.is_enabled(),
+        admin_user=admin_user,
+        ip_address=ip_addr,
+    )
+
+
+@router.get(
+    "/operators",
+    response_model=List[OperatorAdminOut],
+    summary="List all operator accounts and onboarding requests (Admin only)",
+)
+async def get_all_operators(
+    db: AsyncSession = Depends(get_db),
+    admin_user: User = Depends(require_roles(["admin"])),
+):
+    return await service.list_operators(session=db)
+
+
+@router.post(
+    "/operators",
+    response_model=OperatorAdminOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Provision a new active operator account (Admin only)",
+)
+async def create_operator(
+    payload: OperatorCreateRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin_user: User = Depends(require_roles(["admin"])),
+):
+    ip_addr = request.client.host if request.client else None
+    return await service.create_operator_by_admin(
+        session=db,
+        req=payload,
+        admin_user=admin_user,
+        ip_address=ip_addr,
+    )
+
+
+@router.post(
+    "/operators/{operator_id}/approve",
+    response_model=OperatorAdminOut,
+    summary="Approve or revoke an operator onboarding account (Admin only)",
+)
+async def approve_operator(
+    operator_id: str,
+    payload: OperatorApprovalRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin_user: User = Depends(require_roles(["admin"])),
+):
+    ip_addr = request.client.host if request.client else None
+    return await service.approve_or_revoke_operator(
+        session=db,
+        operator_id=operator_id,
+        approved=payload.approved,
         admin_user=admin_user,
         ip_address=ip_addr,
     )

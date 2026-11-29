@@ -98,3 +98,46 @@ class DrillModeResponse(BaseModel):
 
     ok: bool = True
     drill_mode: bool = Field(alias="drillMode")
+
+
+class OperatorAdminOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: uuid.UUID
+    email: EmailStr
+    full_name: str = Field(alias="fullName")
+    phone: Optional[str] = None
+    is_active: bool = Field(alias="isActive")
+    created_at: Optional[datetime] = Field(None, alias="createdAt")
+
+
+class OperatorCreateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    email: EmailStr
+    password: str = Field(..., min_length=8)
+    full_name: Optional[str] = Field(None, alias="fullName")
+    name: Optional[str] = None
+    phone: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_names(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("full_name") and data.get("fullName"):
+                data["full_name"] = data["fullName"]
+            if not data.get("full_name") and data.get("name"):
+                data["full_name"] = data["name"]
+        return data
+
+
+class OperatorApprovalRequest(BaseModel):
+    approved: bool = True
+    approve: Optional[bool] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reconcile(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "approved" not in data and "approve" in data:
+            data["approved"] = data["approve"]
+        return data

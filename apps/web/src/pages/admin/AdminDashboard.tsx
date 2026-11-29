@@ -33,8 +33,8 @@ export function AdminDashboard() {
   const quickLinks = [
     {
       to: routes.admin.responders,
-      title: "Responder approval",
-      desc: "Vet pending sign-ups or revoke responder dispatch access.",
+      title: "Responder & Operator approval",
+      desc: "Vet pending responders, approve operator access, or provision dispatch staff.",
       badge: `${pendingResponders} pending`,
       icon: Users,
     },

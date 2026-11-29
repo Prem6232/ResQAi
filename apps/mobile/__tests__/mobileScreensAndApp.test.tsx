@@ -150,6 +150,79 @@ describe("Mobile UI Screens & App Integration Tests", () => {
     });
   });
 
+  it("opens responder and operator forms dynamically via the Sign Up role dropdown", async () => {
+    const onAuthSuccess = jest.fn();
+    const regSpy = jest.spyOn(mobileApi, "register").mockResolvedValue({
+      accessToken: "tok-resp-1",
+      user: {
+        id: "u-resp-1",
+        email: "fire@bhopal.in",
+        fullName: "Unit Fire",
+        name: "Unit Fire",
+        role: "responder",
+      },
+    });
+    const opSpy = jest.spyOn(mobileApi, "requestOperatorAccess").mockResolvedValue({
+      ok: true,
+      pendingApproval: true,
+      status: "pending_approval",
+      message: "Operator access request submitted.",
+      userId: "u-op-1",
+    });
+
+    await render(<AuthScreen onAuthSuccess={onAuthSuccess} />);
+    await fireEvent.press(screen.getByText("Create Account"));
+
+    // Open role dropdown and select Field Responder
+    await fireEvent.press(screen.getByTestId("signup-role-dropdown"));
+    await fireEvent.press(screen.getByText("Field Responder"));
+    expect(screen.getByPlaceholderText("e.g. MED-04")).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByPlaceholderText("Full name"), "Unit Fire");
+    await fireEvent.changeText(screen.getByPlaceholderText("you@example.com"), "fire@bhopal.in");
+    await fireEvent.changeText(screen.getByPlaceholderText("+91 98765 43210"), "+919876543210");
+    await fireEvent.changeText(screen.getByPlaceholderText("e.g. BHOPAL-CENTRAL"), "BHOPAL-WEST");
+    await fireEvent.changeText(screen.getByPlaceholderText("e.g. MED-04"), "FIRE-02");
+    await fireEvent.changeText(screen.getByPlaceholderText("At least 8 characters"), "StrongPass123!");
+    await fireEvent.press(screen.getByText("Fire"));
+    await fireEvent.press(screen.getByText("Register Responder Unit"));
+
+    await waitFor(() => {
+      expect(regSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: "fire@bhopal.in",
+          role: "responder",
+          campusCode: "BHOPAL-WEST",
+          unitCode: "FIRE-02",
+          responderType: "fire_warden",
+        })
+      );
+      expect(onAuthSuccess).toHaveBeenCalledWith(
+        expect.objectContaining({ role: "responder" }),
+        "responder"
+      );
+    });
+
+    // Switch role dropdown to Control Room Operator
+    await fireEvent.press(screen.getByTestId("signup-role-dropdown"));
+    await fireEvent.press(screen.getByText("Control Room Operator"));
+    expect(screen.getByPlaceholderText("e.g. DESK-A1")).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByPlaceholderText("e.g. DESK-A1"), "DESK-C1");
+    await fireEvent.press(screen.getByText("Request Operator Access"));
+
+    await waitFor(() => {
+      expect(opSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: "fire@bhopal.in",
+          campusCode: "BHOPAL-WEST",
+          deskCode: "DESK-C1",
+        })
+      );
+      expect(screen.getByText(/Operator access request submitted/i)).toBeTruthy();
+    });
+  });
+
   it("triggers 3-second hold SOS beacon on CitizenHomeScreen", async () => {
     jest.useFakeTimers();
     const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);

@@ -5,6 +5,8 @@ from app.core.database import get_db
 from app.models.entities import User
 from app.modules.auth.schemas import (
     RegisterPayload,
+    OperatorAccessRequestPayload,
+    OperatorAccessResponse,
     LoginPayload,
     RefreshTokenRequest,
     TokenResponse,
@@ -13,6 +15,7 @@ from app.modules.auth.schemas import (
 )
 from app.modules.auth.service import (
     register_user,
+    request_operator_access,
     login_user,
     refresh_user_token,
     logout_user,
@@ -34,9 +37,26 @@ async def register(
 ):
     """
     Register a new citizen (immediate active) or responder (requires admin approval).
-    Returns JWT access and refresh tokens along with user profile.
+    Operator & Admin self-registration is disallowed on this endpoint; operators use /operator-access-request.
     """
     return await register_user(db, payload)
+
+
+@router.post(
+    "/operator-access-request",
+    response_model=OperatorAccessResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit an operator onboarding request (pending Admin approval unless invited)"
+)
+async def submit_operator_access_request(
+    payload: OperatorAccessRequestPayload,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Register an operator onboarding request. Unless a matching OPERATOR_INVITE_CODE is configured and provided,
+    the account starts inactive until an administrator approves it.
+    """
+    return await request_operator_access(db, payload)
 
 @router.post(
     "/login",

@@ -24,6 +24,8 @@ from app.modules.admin.schemas import (
     AuditLogOut,
     AuditLogListResponse,
     DrillModeResponse,
+    OperatorAdminOut,
+    OperatorCreateRequest,
 )
 
 async def get_drill_mode_state(session: AsyncSession) -> bool:
@@ -412,3 +414,110 @@ async def toggle_system_drill_mode(
     await session.commit()
 
     return DrillModeResponse(ok=True, drill_mode=enabled)
+
+
+async def list_operators(session: AsyncSession) -> List[OperatorAdminOut]:
+    """List all operator accounts (both pending activation and active)."""
+    stmt = select(User).where(User.role == "operator").order_by(User.is_active.asc(), User.created_at.desc())
+    rows = (await session.execute(stmt)).scalars().all()
+    return [
+        OperatorAdminOut(
+            id=u.id,
+            email=u.email,
+            full_name=u.full_name,
+            phone=u.phone,
+            is_active=u.is_active,
+            created_at=u.created_at,
+        )
+        for u in rows
+    ]
+
+
+async def approve_or_revoke_operator(
+    session: AsyncSession,
+    operator_id: Union[uuid.UUID, str],
+    approved: bool,
+    admin_user: User,
+    ip_address: Optional[str] = None,
+) -> OperatorAdminOut:
+    """Activate or deactivate an operator account and emit an immutable audit record."""
+    try:
+        op_uuid = uuid.UUID(str(operator_id))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invalid operator user ID.")
+
+    stmt = select(User).where(User.id == op_uuid, User.role == "operator")
+    op_user = (await session.execute(stmt)).scalar_one_or_none()
+    if not op_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Operator user {operator_id} not found.")
+
+    op_user.is_active = approved
+    session.add(
+        AuditLog(
+            user_id=admin_user.id,
+            actor_email=admin_user.email,
+            action="APPROVE_OPERATOR" if approved else "REVOKE_OPERATOR",
+            target_entity="User",
+            target_id=str(op_user.id),
+            details={"email": op_user.email, "approved": approved},
+            ip_address=ip_address,
+        )
+    )
+    await session.commit()
+    await session.refresh(op_user)
+    return OperatorAdminOut(
+        id=op_user.id,
+        email=op_user.email,
+        full_name=op_user.full_name,
+        phone=op_user.phone,
+        is_active=op_user.is_active,
+        created_at=op_user.created_at,
+    )
+
+
+async def create_operator_by_admin(
+    session: AsyncSession,
+    req: OperatorCreateRequest,
+    admin_user: User,
+    ip_address: Optional[str] = None,
+) -> OperatorAdminOut:
+    """Directly provision an active operator account from the Admin console."""
+    from app.core.security import get_password_hash
+
+    existing = (await session.execute(select(User).where(User.email == req.email))).scalar_one_or_none()
+    if existing:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Email '{req.email}' is already registered.")
+
+    full_name = (req.full_name or req.name or req.email.split("@")[0]).strip()
+    op_user = User(
+        email=req.email,
+        hashed_password=get_password_hash(req.password),
+        full_name=full_name,
+        phone=req.phone,
+        role="operator",
+        is_active=True,
+    )
+    session.add(op_user)
+    await session.flush()
+
+    session.add(
+        AuditLog(
+            user_id=admin_user.id,
+            actor_email=admin_user.email,
+            action="CREATE_OPERATOR",
+            target_entity="User",
+            target_id=str(op_user.id),
+            details={"email": op_user.email, "full_name": full_name},
+            ip_address=ip_address,
+        )
+    )
+    await session.commit()
+    await session.refresh(op_user)
+    return OperatorAdminOut(
+        id=op_user.id,
+        email=op_user.email,
+        full_name=op_user.full_name,
+        phone=op_user.phone,
+        is_active=op_user.is_active,
+        created_at=op_user.created_at,
+    )
