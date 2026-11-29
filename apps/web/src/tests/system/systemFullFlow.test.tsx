@@ -387,6 +387,8 @@ describe("Tier 3 System Testing — Integrated Full App, Routing, Providers & Of
     render(<App />);
     expect(await screen.findByRole("heading", { name: /Sign in/i })).toBeTruthy();
 
+    fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: "citizen@campus.demo" } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: "StrongPass123!" } });
     fireEvent.click(screen.getByRole("button", { name: /^Continue$/i }));
     expect(await screen.findByText(/Bhopal Grid ready/i)).toBeTruthy();
     expect(screen.getByText(/Fire & Smoke/i)).toBeTruthy();

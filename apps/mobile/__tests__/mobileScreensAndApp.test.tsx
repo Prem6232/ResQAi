@@ -114,15 +114,15 @@ describe("Mobile UI Screens & App Integration Tests", () => {
     mobileApi.logout();
   });
 
-  it("validates AuthScreen inputs and signs in via 1-tap demo citizen button", async () => {
+  it("validates AuthScreen inputs and signs in with entered citizen credentials", async () => {
     const onAuthSuccess = jest.fn();
     const loginSpy = jest.spyOn(mobileApi, "login").mockResolvedValue({
-      accessToken: "tok-demo-cit",
+      accessToken: "tok-cit-1",
       user: {
         id: "u-cit",
-        email: "citizen@campus.demo",
-        fullName: "Aisha Rahman",
-        name: "Aisha Rahman",
+        email: "vikram@bhopal.in",
+        fullName: "Vikram Rao",
+        name: "Vikram Rao",
         role: "citizen",
       },
     });
@@ -130,19 +130,21 @@ describe("Mobile UI Screens & App Integration Tests", () => {
     await render(<AuthScreen onAuthSuccess={onAuthSuccess} />);
 
     await fireEvent.press(screen.getByText("Create Account"));
-    await fireEvent.changeText(screen.getByPlaceholderText("e.g. Aisha Rahman"), "Vikram Rao");
-    await fireEvent.changeText(screen.getByPlaceholderText("citizen@campus.demo"), "vikram@bhopal.in");
+    await fireEvent.changeText(screen.getByPlaceholderText("Full name"), "Vikram Rao");
+    await fireEvent.changeText(screen.getByPlaceholderText("you@example.com"), "vikram@bhopal.in");
     await fireEvent.changeText(screen.getByPlaceholderText("At least 8 characters"), "short");
     await fireEvent.press(screen.getByText("Create ResQAi Account"));
     expect(screen.getByText(/at least 8 characters/i)).toBeTruthy();
 
     await fireEvent.press(screen.getByText("Sign In"));
-    await fireEvent.press(screen.getByText("Aisha Rahman (Citizen)"));
+    await fireEvent.changeText(screen.getByPlaceholderText("you@example.com"), "vikram@bhopal.in");
+    await fireEvent.changeText(screen.getByPlaceholderText("At least 8 characters"), "StrongPass123!");
+    await fireEvent.press(screen.getByText("Sign In as Citizen"));
 
     await waitFor(() => {
-      expect(loginSpy).toHaveBeenCalledWith("citizen@campus.demo", "demo1234");
+      expect(loginSpy).toHaveBeenCalledWith("vikram@bhopal.in", "StrongPass123!");
       expect(onAuthSuccess).toHaveBeenCalledWith(
-        expect.objectContaining({ email: "citizen@campus.demo", role: "citizen" }),
+        expect.objectContaining({ email: "vikram@bhopal.in", role: "citizen" }),
         "citizen"
       );
     });
@@ -292,7 +294,7 @@ describe("Mobile UI Screens & App Integration Tests", () => {
 
     await render(<App />);
 
-    await fireEvent.changeText(await screen.findByPlaceholderText("citizen@campus.demo"), "vikram@bhopal.in");
+    await fireEvent.changeText(await screen.findByPlaceholderText("you@example.com"), "vikram@bhopal.in");
     await fireEvent.changeText(screen.getByPlaceholderText("At least 8 characters"), "StrongPass123!");
     await fireEvent.press(screen.getByText("Sign In as Citizen"));
 

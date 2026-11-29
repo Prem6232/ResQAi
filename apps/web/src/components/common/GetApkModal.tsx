@@ -144,7 +144,7 @@ export function GetApkModal({ open, onOpenChange }: GetApkModalProps) {
                 <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-100 text-[10px] font-bold text-sky-700 mt-0.5">
                   3
                 </span>
-                <span>Tap <strong>Install</strong>, launch the app, and log in with your demo account password: <code className="font-mono font-bold text-slate-900 bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">demo1234</code>.</span>
+                <span>Tap <strong>Install</strong>, launch the app, and sign in with your registered account or create a new citizen account.</span>
               </li>
             </ol>
           </div>

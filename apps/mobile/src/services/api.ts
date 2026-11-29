@@ -1,4 +1,4 @@
-import { API_BASE_URL, DEMO_CREDENTIALS } from "../config/api";
+import { API_BASE_URL } from "../config/api";
 import {
   CitizenReport,
   NearbyAlert,
@@ -297,12 +297,6 @@ export const mobileApi = {
 
     notifyConnection(true);
     return { accessToken: token, user: currentUser };
-  },
-
-  async loginAs(role: Role): Promise<{ accessToken: string; user: any }> {
-    currentRole = role;
-    const creds = DEMO_CREDENTIALS[role] || DEMO_CREDENTIALS.citizen;
-    return this.login(creds.email, creds.password);
   },
 
   logout(): void {

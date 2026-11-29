@@ -30,7 +30,7 @@ class IncidentResponse(BaseModel):
     evidence_label: str
     hidePreciseLocationFromPublic: bool
     hide_precise_location: bool
-    synthetic: bool = True
+    synthetic: bool = False
 
 class IncidentStatusEventResponse(BaseModel):
     id: str

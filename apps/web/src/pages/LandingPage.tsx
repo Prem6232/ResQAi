@@ -17,7 +17,6 @@ import {
   HeartPulse,
   Activity,
   MapPin,
-  Lock,
   Download,
   Smartphone,
 } from "lucide-react";
@@ -29,7 +28,6 @@ export function LandingPage() {
     {
       role: "Citizen Portal",
       desc: "Instant personal SOS beacon, live telemetry, and community incident reports.",
-      email: "citizen@campus.demo",
       to: routes.citizen.home,
       badge: "Mobile Web",
       badgeColor: "bg-rose-50 text-rose-700 border-rose-200",
@@ -40,7 +38,6 @@ export function LandingPage() {
     {
       role: "First Responder",
       desc: "Duty shift toggle, proximity incident alerts, and GPS route guidance.",
-      email: "responder@campus.demo",
       to: routes.responder.feed,
       badge: "Field Ops",
       badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -51,7 +48,6 @@ export function LandingPage() {
     {
       role: "Control Room Operator",
       desc: "Live geospatial triage, automated multi-sensor analysis, and human-in-the-loop dispatch.",
-      email: "operator@campus.demo",
       to: routes.operator.live,
       badge: "Command Centre",
       badgeColor: "bg-sky-50 text-sky-700 border-sky-200",
@@ -61,8 +57,7 @@ export function LandingPage() {
     },
     {
       role: "System Administrator",
-      desc: "Campus geofence boundaries, responder credential verification, and audit logs.",
-      email: "admin@campus.demo",
+      desc: "Operating-area geofence boundaries, responder credential verification, and audit logs.",
       to: routes.admin.home,
       badge: "Administration",
       badgeColor: "bg-indigo-50 text-indigo-700 border-indigo-200",
@@ -81,14 +76,14 @@ export function LandingPage() {
 
   return (
     <div className="min-h-dvh bg-[#F8FAFC] text-slate-900 selection:bg-sky-100 selection:text-sky-900">
-      {/* Top Disclaimer / Environment Notice */}
+      {/* Top Advisory Banner */}
       <div className="border-b border-amber-200/70 bg-gradient-to-r from-amber-50 via-orange-50/50 to-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900">
         <span className="inline-flex items-center gap-1.5 font-semibold">
           <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
-          Campus Pilot Drill Environment
+          ResQAI Live Coordination Platform
         </span>
         <span className="mx-2 hidden text-amber-400 sm:inline">|</span>
-        <span className="text-amber-800/80">Decision-support prototype. Authorized pilots only.</span>
+        <span className="text-amber-800/80">Decision-support dispatch console. Dial 112 for statutory public emergency services.</span>
       </div>
 
       {/* Main Navbar */}
@@ -178,7 +173,7 @@ export function LandingPage() {
 
           {/* Incident Quick Badges */}
           <div className="mt-10 flex flex-wrap items-center justify-center gap-2.5">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Supported Drills:</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">Incident Coverage:</span>
             {categories.map((c) => (
               <span
                 key={c.name}
@@ -196,15 +191,11 @@ export function LandingPage() {
           <div className="mb-6 flex flex-col items-center justify-between gap-2 sm:flex-row">
             <div>
               <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-                Interactive Portals & Roles
+                Workspaces & Roles
               </h2>
               <p className="text-sm text-slate-500">
-                Select any workspace role below to explore the prototype with synthetic accounts.
+                Sign in with your provisioned account or register as a citizen or field responder.
               </p>
-            </div>
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 shadow-sm">
-              <Lock className="h-3.5 w-3.5 text-slate-400" />
-              Default password: <code className="font-mono font-bold text-slate-900">demo1234</code>
             </div>
           </div>
 
@@ -231,12 +222,9 @@ export function LandingPage() {
                 </div>
 
                 <div className="mt-5 border-t border-slate-100 pt-4">
-                  <div className="mb-3 rounded-lg bg-slate-50 p-2 font-mono text-[11px] text-slate-600">
-                    <p className="truncate text-slate-800 font-semibold">{item.email}</p>
-                  </div>
                   <Button asChild variant="outline" size="sm" className="w-full justify-between border-slate-200 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700">
                     <Link to={routes.login}>
-                      <span>Sign In as {item.role.split(" ")[0]}</span>
+                      <span>Open {item.role.split(" ")[0]} Login</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </Button>
@@ -289,10 +277,7 @@ export function LandingPage() {
 
         {/* System Footer info */}
         <footer className="mt-14 border-t border-slate-200/80 pt-6 text-center text-xs text-slate-500">
-          <p>© {new Date().getFullYear()} ResQAI — Campus & Community Emergency Coordination Prototype.</p>
-          <p className="mt-1 text-slate-400">
-            Synthetic drill data only. All coordinates and incidents are mock demonstrations.
-          </p>
+          <p>© {new Date().getFullYear()} ResQAI — Emergency Triage & Dispatch Coordination Platform.</p>
         </footer>
       </main>
 

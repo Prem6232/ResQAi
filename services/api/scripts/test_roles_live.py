@@ -3,14 +3,16 @@ import json
 import uuid
 import sys
 
-BASE_URL = "https://resqai-6s8c.onrender.com/api/v1"
-PASSWORD = "demo1234"
+import os
+
+BASE_URL = os.getenv("LIVE_API_BASE_URL", "https://resqai-6s8c.onrender.com/api/v1")
+PASSWORD = os.getenv("TEST_USER_PASSWORD", "")
 
 ROLES = {
-    "citizen": "citizen@campus.demo",
-    "responder": "responder@campus.demo",
-    "operator": "operator@campus.demo",
-    "admin": "admin@campus.demo",
+    "citizen": os.getenv("TEST_CITIZEN_EMAIL", ""),
+    "responder": os.getenv("TEST_RESPONDER_EMAIL", ""),
+    "operator": os.getenv("TEST_OPERATOR_EMAIL", ""),
+    "admin": os.getenv("TEST_ADMIN_EMAIL", ""),
 }
 
 results = {

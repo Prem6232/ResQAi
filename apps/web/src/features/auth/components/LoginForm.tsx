@@ -20,7 +20,7 @@ export function LoginForm() {
   const [error, setError] = useState<string>();
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { email: "citizen@campus.demo", password: "demo1234" },
+    defaultValues: { email: "", password: "" },
   });
 
   return (
@@ -45,11 +45,11 @@ export function LoginForm() {
     >
       <div>
         <Label htmlFor="email">Email</Label>
-        <Input id="email" className="mt-1" {...form.register("email")} />
+        <Input id="email" type="email" placeholder="you@example.com" className="mt-1" {...form.register("email")} />
       </div>
       <div>
         <Label htmlFor="password">Password</Label>
-        <Input id="password" type="password" className="mt-1" {...form.register("password")} />
+        <Input id="password" type="password" placeholder="Enter your password" className="mt-1" {...form.register("password")} />
       </div>
       {error ? <p className="text-sm text-sos-600">{error}</p> : null}
       <Button variant="brand" className="w-full shadow-md shadow-blue-500/20" type="submit">

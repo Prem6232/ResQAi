@@ -64,8 +64,8 @@ def build_user_profile(user: User) -> UserProfileResponse:
         activeRole=user.role,
         phone=user.phone,
         is_active=user.is_active,
-        campus_name="Northridge Campus (synthetic)",
-        campusName="Northridge Campus (synthetic)",
+        campus_name="Bhopal Metro Grid",
+        campusName="Bhopal Metro Grid",
         is_approved=is_approved_val,
         responder_profile=responder_summary,
     )

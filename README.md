@@ -36,7 +36,7 @@
 - [Automated Verification & CI](#-automated-verification--ci)
 - [Local Development Quickstart](#-local-development-quickstart)
 - [24/7 Cloud Deployment Architecture](#-247-cloud-deployment-architecture)
-- [Demo Credentials](#-demo-credentials-synthetic-fixtures)
+- [Initial Admin Provisioning](#-initial-admin-provisioning)
 - [API & WebSocket Reference](#-api--websocket-reference)
 - [Security & Privacy Controls](#-security--privacy-controls)
 - [Maintainers](#-maintainers)
@@ -137,7 +137,7 @@ ResQAi/
 │   ├── Dockerfile                 # Slim API image (`hf_bootstrap` + `alembic` + `uvicorn`; prod seeding disabled)
 │   ├── .dockerignore              # Prevents local `.env` / `models/` overrides inside cloud builds
 │   ├── migrations/                # Alembic revisions (`0001_initial_postgis_schema`, `0002_media_asset_nullable_report`)
-│   ├── scripts/seed.py            # Synthetic Bhopal demo users, geofences, responders & incidents (dev-only by default)
+│   ├── scripts/seed.py            # Explicit env-based admin bootstrap & `--purge-all` DB cleanup utility
 │   ├── tests/                     # Pytest unit, integration, ASGI & E2E T1–T25 suites (140 tests)
 │   └── app/
 │       ├── main.py                # FastAPI ASGI entrypoint, lifespan preload & inline outbox poller
@@ -281,16 +281,17 @@ To stay within Render Free's 512 MB RAM ceiling while running all 4 real neural 
 
 ---
 
-## 🔑 Demo Credentials (Synthetic Fixtures)
+## 🔑 Initial Admin Provisioning
 
-Pre-seeded by [`services/api/scripts/seed.py`](services/api/scripts/seed.py) with password **`demo1234`**:
+No demo accounts or sample database fixtures are seeded automatically. To create the first administrator on a fresh database, pass explicit environment credentials to [`services/api/scripts/seed.py`](services/api/scripts/seed.py):
 
-| Role | Email | Password | Workspace |
-| :--- | :--- | :--- | :--- |
-| **Citizen** | `citizen@campus.demo` | `demo1234` | Citizen SOS, reporting wizard, receipts, nearby alerts, trusted contacts |
-| **Responder** | `responder@campus.demo` | `demo1234` | Field responder duty toggle, dispatch offers, GPS telemetry, navigation |
-| **Operator** | `operator@campus.demo` | `demo1234` | Live command center map, report queue, AI evidence, dispatch & merge |
-| **Admin** | `admin@campus.demo` | `demo1234` | Responder vetting, operating-area geofence editor, drill mode, audit logs |
+```powershell
+$env:BOOTSTRAP_ADMIN_EMAIL="admin@yourdomain.org"
+$env:BOOTSTRAP_ADMIN_PASSWORD="StrongUniquePassword123"
+python scripts/seed.py
+```
+
+Citizens and responders can register through `/api/v1/auth/register` (responders remain pending until approved by an administrator). Operators can be provisioned by an administrator. To wipe all existing table rows during setup (`--purge-all`), run `python scripts/seed.py --purge-all`.
 
 ---
 

@@ -12,7 +12,7 @@ class AnalyticsSummary(BaseModel):
     avg_arrival_time_minutes: float = Field(alias="avgArrivalTimeMinutes", default=0.0)
     avg_response_time_seconds: float = Field(alias="avgResponseTimeSeconds", default=0.0)
     false_alarm_rate: float = Field(alias="falseAlarmRate", default=0.0)
-    synthetic_drill_mode: bool = Field(alias="syntheticDrillMode", default=True)
+    synthetic_drill_mode: bool = Field(alias="syntheticDrillMode", default=False)
 
 class HotspotGeometry(BaseModel):
     type: str = "Point"

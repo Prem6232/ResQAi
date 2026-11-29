@@ -18,10 +18,3 @@ const wsScheme = useLocal ? "ws" : "wss";
 // Uses EXPO_PUBLIC_API_URL when configured; otherwise selects local dev or cloud backend
 export const API_BASE_URL = envApiUrl || `${httpScheme}://${activeHost}/api/v1`;
 export const WS_BASE_URL = envWsUrl || `${wsScheme}://${activeHost}/ws`;
-
-export const DEMO_CREDENTIALS = {
-  citizen: { email: "citizen@campus.demo", password: "demo1234" },
-  responder: { email: "responder@campus.demo", password: "demo1234" },
-  operator: { email: "operator@campus.demo", password: "demo1234" },
-  admin: { email: "admin@campus.demo", password: "demo1234" },
-} as const;

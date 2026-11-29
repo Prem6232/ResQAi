@@ -20,7 +20,7 @@ export function RegisterForm() {
   const navigate = useNavigate();
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { campusCode: "NORTHRIDGE" },
+    defaultValues: { name: "", email: "", password: "", campusCode: "" },
   });
 
   return (
@@ -33,19 +33,19 @@ export function RegisterForm() {
     >
       <div>
         <Label htmlFor="name">Full name</Label>
-        <Input id="name" className="mt-1" {...form.register("name")} />
+        <Input id="name" placeholder="Your full name" className="mt-1" {...form.register("name")} />
       </div>
       <div>
         <Label htmlFor="email">Email</Label>
-        <Input id="email" className="mt-1" {...form.register("email")} />
+        <Input id="email" type="email" placeholder="you@example.com" className="mt-1" {...form.register("email")} />
       </div>
       <div>
         <Label htmlFor="password">Password</Label>
-        <Input id="password" type="password" className="mt-1" {...form.register("password")} />
+        <Input id="password" type="password" placeholder="Minimum 8 characters" className="mt-1" {...form.register("password")} />
       </div>
       <div>
-        <Label htmlFor="campus">Campus code</Label>
-        <Input id="campus" className="mt-1" {...form.register("campusCode")} />
+        <Label htmlFor="campus">Zone / Campus code</Label>
+        <Input id="campus" placeholder="e.g. BHOPAL-CENTRAL" className="mt-1" {...form.register("campusCode")} />
       </div>
       <Button variant="brand" className="w-full shadow-md shadow-blue-500/20" type="submit">
         Create citizen account

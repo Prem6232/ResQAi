@@ -92,18 +92,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
     }
   };
 
-  const handleQuickDemoLogin = (role: Role) => {
-    if (role === "citizen") {
-      setEmail("citizen@campus.demo");
-      setPassword("demo1234");
-      handleSignIn("citizen@campus.demo", "demo1234");
-    } else {
-      setEmail("responder@campus.demo");
-      setPassword("demo1234");
-      handleSignIn("responder@campus.demo", "demo1234");
-    }
-  };
-
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -219,7 +207,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
                 <Feather name="user" size={18} color="#94A3B8" style={styles.inputIcon} />
                 <TextInput
                   style={styles.textInput}
-                  placeholder="e.g. Aisha Rahman"
+                  placeholder="Full name"
                   placeholderTextColor="#94A3B8"
                   value={fullName}
                   onChangeText={setFullName}
@@ -235,7 +223,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
               <Feather name="mail" size={18} color="#94A3B8" style={styles.inputIcon} />
               <TextInput
                 style={styles.textInput}
-                placeholder="citizen@campus.demo"
+                placeholder="you@example.com"
                 placeholderTextColor="#94A3B8"
                 value={email}
                 onChangeText={setEmail}
@@ -318,35 +306,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
               </>
             )}
           </TouchableOpacity>
-        </View>
-
-        {/* Quick Demo Credentials Strip */}
-        <View style={styles.demoSection}>
-          <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>OR 1-TAP DEMO LOGIN</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          <View style={styles.demoPillsRow}>
-            <TouchableOpacity
-              style={styles.demoPill}
-              activeOpacity={0.7}
-              onPress={() => handleQuickDemoLogin("citizen")}
-            >
-              <View style={[styles.demoDot, { backgroundColor: "#2563EB" }]} />
-              <Text style={styles.demoPillText}>Aisha Rahman (Citizen)</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.demoPill, { borderColor: "#A7F3D0" }]}
-              activeOpacity={0.7}
-              onPress={() => handleQuickDemoLogin("responder")}
-            >
-              <View style={[styles.demoDot, { backgroundColor: "#059669" }]} />
-              <Text style={[styles.demoPillText, { color: "#065F46" }]}>Unit F-2 (Responder)</Text>
-            </TouchableOpacity>
-          </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

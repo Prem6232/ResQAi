@@ -758,7 +758,7 @@ export const api = {
         avgArrivalTimeMinutes: Number(d.avgArrivalTimeMinutes ?? d.avg_arrival_time_minutes ?? 0),
         avgResponseTimeSeconds: Number(d.avgResponseTimeSeconds ?? d.avg_response_time_seconds ?? 0),
         falseAlarmRate: Number(d.falseAlarmRate ?? d.false_alarm_rate ?? 0),
-        syntheticDrillMode: Boolean(d.syntheticDrillMode ?? d.synthetic_drill_mode ?? true),
+        syntheticDrillMode: Boolean(d.syntheticDrillMode ?? d.synthetic_drill_mode ?? false),
       };
     } catch {
       return null;

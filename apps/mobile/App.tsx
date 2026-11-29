@@ -142,23 +142,6 @@ export default function App() {
   const handleSelectRole = async (newRole: Role) => {
     if (newRole === role) return;
 
-    const isDemoAccount = Boolean(currentUser?.email?.endsWith("@campus.demo"));
-    if (isDemoAccount) {
-      try {
-        mobileRealtime.disconnect();
-        const res = await mobileApi.loginAs(newRole);
-        setCurrentUser(res.user);
-        setRole(newRole);
-        setCitizenTab("home");
-        setResponderTab("feed");
-        mobileRealtime.connect();
-        await refreshRoleData(newRole, deviceLocationRef.current);
-      } catch {
-        Alert.alert("Role Switch Failed", "Could not switch demo session on backend.");
-      }
-      return;
-    }
-
     if (currentUser && currentUser.role !== newRole) {
       Alert.alert(
         "Sign Out Required",

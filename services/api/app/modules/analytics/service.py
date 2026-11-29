@@ -96,9 +96,9 @@ async def get_analytics_summary(session: AsyncSession) -> AnalyticsSummary:
             if a.completed_at and a.offered_at and (a.completed_at > a.offered_at)
         ]
         valid_durations = [d for d in durations if d >= 1.0]
-        avg_seconds = sum(valid_durations) / len(valid_durations) if valid_durations else 210.0
+        avg_seconds = sum(valid_durations) / len(valid_durations) if valid_durations else 0.0
     else:
-        avg_seconds = 210.0 # Baseline when no completed assignments exist yet
+        avg_seconds = 0.0
 
     avg_minutes = round(avg_seconds / 60.0, 1)
 

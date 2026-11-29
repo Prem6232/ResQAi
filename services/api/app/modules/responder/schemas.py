@@ -34,7 +34,7 @@ class AssignmentResponse(BaseModel):
     routeNote: Optional[str] = None
     route_note: Optional[str] = None
     incident: Optional[Dict[str, Any]] = None
-    synthetic: bool = True
+    synthetic: bool = False
 
 class OfferResponseRequest(BaseModel):
     status: Literal["accepted", "declined"]

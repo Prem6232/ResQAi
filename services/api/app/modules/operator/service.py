@@ -108,7 +108,7 @@ def build_incident_response(incident: Incident) -> IncidentResponse:
         evidence_label=incident.evidence_label,
         hidePreciseLocationFromPublic=incident.hide_precise_location,
         hide_precise_location=incident.hide_precise_location,
-        synthetic=True,
+        synthetic=False,
     )
 
 def build_incident_detail_response(incident: Incident) -> IncidentDetailResponse:

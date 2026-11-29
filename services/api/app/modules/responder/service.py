@@ -99,7 +99,7 @@ def build_assignment_response(asg: Assignment) -> AssignmentResponse:
         routeNote=asg.route_note,
         route_note=asg.route_note,
         incident=incident_dict,
-        synthetic=True,
+        synthetic=False,
     )
 
 async def get_responder_profile_for_user(db: AsyncSession, user: User) -> ResponderProfile:

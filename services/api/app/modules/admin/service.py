@@ -45,7 +45,7 @@ async def get_drill_mode_state(session: AsyncSession) -> bool:
     latest_toggle = (await session.execute(stmt)).scalar_one_or_none()
     if latest_toggle and isinstance(latest_toggle.details, dict) and "drill_mode" in latest_toggle.details:
         return bool(latest_toggle.details["drill_mode"])
-    return True
+    return False
 
 
 async def list_all_responders(session: AsyncSession) -> List[ResponderAdminOut]:

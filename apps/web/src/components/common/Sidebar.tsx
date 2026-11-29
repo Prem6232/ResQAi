@@ -96,7 +96,7 @@ export function CommandSidebar({ mode }: { mode: "operator" | "admin" }) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-bold text-slate-800">{user?.name || "Operator"}</p>
-            <p className="truncate text-[10px] text-slate-500">{user?.email || "operator@campus.demo"}</p>
+            <p className="truncate text-[10px] text-slate-500">{user?.email || ""}</p>
           </div>
           <button
             onClick={logout}
