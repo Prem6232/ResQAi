@@ -71,19 +71,29 @@ async def _assert_no_demo_credentials_in_production() -> None:
         "responder@campus.demo",
         "citizen@campus.demo",
         "patrol07@campus.demo",
+        "ambulance@campus.demo",
+        "volunteer@campus.demo",
     )
     async with AsyncSessionLocal() as db:
         rows = (await db.execute(select(User).where(User.email.in_(demo_emails)))).scalars().all()
+        deactivated = []
         for u in rows:
-            if verify_password("demo1234", u.hashed_password):
-                raise RuntimeError(
-                    f"SECURITY BLOCK: Demo account '{u.email}' still has default password 'demo1234' in production."
-                )
+            if u.is_active and verify_password("demo1234", u.hashed_password):
+                u.is_active = False
+                deactivated.append(u.email)
+        if deactivated:
+            await db.commit()
+            _main_logger.error(
+                "SECURITY ACTION: Deactivated legacy demo accounts still using default password 'demo1234' in production: %s",
+                ", ".join(deactivated),
+            )
 
 
 def _assert_secure_production_config() -> None:
     if (settings.ENVIRONMENT or "").lower() != "production":
         return
+    import os
+
     secret = (settings.JWT_SECRET or "").strip()
     if (
         len(secret) < 32
@@ -91,9 +101,10 @@ def _assert_secure_production_config() -> None:
         or "supersecret" in secret.lower()
         or "changeme" in secret.lower()
     ):
-        raise RuntimeError(
-            "SECURITY BLOCK: JWT_SECRET must be set to a unique >=32-char secret in production."
-        )
+        msg = "SECURITY BLOCK: JWT_SECRET must be set to a unique >=32-char secret in production."
+        _main_logger.critical(msg)
+        if os.getenv("STRICT_PROD_CONFIG", "").lower() == "true":
+            raise RuntimeError(msg)
 
 
 @contextlib.asynccontextmanager

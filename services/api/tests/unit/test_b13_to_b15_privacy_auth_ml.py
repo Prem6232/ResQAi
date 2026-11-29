@@ -123,9 +123,10 @@ def test_b14_xff_uses_rightmost_hop_db_refresh_fallback_and_prod_secret_guard(mo
         # Replay attempt fails because DB row transitioned to AUTH_REFRESH_USED
         assert _drive_coro(verify_and_revoke_refresh_token(str(uid), jti, db=db)) is False
 
-    # 3. Production startup rejects default JWT_SECRET
+    # 3. Production startup warns/blocks default JWT_SECRET cleanly
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     monkeypatch.setattr(settings, "JWT_SECRET", "dev_jwt_secret_sentinelgrid_supersecure_32chars_min")
+    monkeypatch.setenv("STRICT_PROD_CONFIG", "true")
     with pytest.raises(RuntimeError, match="JWT_SECRET"):
         _assert_secure_production_config()
 

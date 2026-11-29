@@ -34,7 +34,7 @@ def test_b11_seed_skipped_in_production_and_startup_blocks_demo1234(monkeypatch)
         _drive_coro(seed.seed_database())
     mock_session_maker.assert_not_called()
 
-    # 2. Startup check must fail if admin@campus.demo still uses 'demo1234' in production
+    # 2. Startup check must deactivate any @campus.demo account still using 'demo1234' in production
     demo_admin = User(
         id=uuid.uuid4(),
         email="admin@campus.demo",
@@ -48,12 +48,14 @@ def test_b11_seed_skipped_in_production_and_startup_blocks_demo1234(monkeypatch)
     session_cm = MagicMock()
     session_ctx = MagicMock()
     session_ctx.execute = AsyncMock(return_value=res)
+    session_ctx.commit = AsyncMock()
     session_cm.__aenter__ = AsyncMock(return_value=session_ctx)
     session_cm.__aexit__ = AsyncMock(return_value=None)
 
     with patch("app.core.database.AsyncSessionLocal", return_value=session_cm):
-        with pytest.raises(RuntimeError, match="SECURITY BLOCK"):
-            _drive_coro(_assert_no_demo_credentials_in_production())
+        _drive_coro(_assert_no_demo_credentials_in_production())
+    assert demo_admin.is_active is False
+    session_ctx.commit.assert_awaited_once()
 
 
 def test_b12_media_endpoints_enforce_ownership_and_role_authorization(monkeypatch):
