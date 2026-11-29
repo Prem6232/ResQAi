@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import axios from "axios";
 import { act, renderHook } from "@testing-library/react";
 
+import type { ReportDraft } from "@/types/report";
+
 vi.mock("@/lib/offline-storage", () => {
-  const store = new Map<string, any>();
+  const store = new Map<string, ReportDraft>();
   return {
-    saveDraft: vi.fn(async (d) => {
+    saveDraft: vi.fn(async (d: ReportDraft) => {
       store.set(d.idempotencyKey, d);
     }),
     listDrafts: vi.fn(async () => Array.from(store.values())),
@@ -46,7 +48,7 @@ describe("B16 — Cross-tab auth refresh lock & poisoned offline draft handling"
           refreshToken: "refresh-2",
           expiresAt: Date.now() + 3600_000,
         },
-      } as any;
+      };
     });
 
     const [t1, t2] = await Promise.all([
@@ -61,7 +63,10 @@ describe("B16 — Cross-tab auth refresh lock & poisoned offline draft handling"
   });
 
   it("drops permanently rejected 4xx offline drafts and passes original occurredAt timestamp", async () => {
-    const storageMod = (await import("@/lib/offline-storage")) as any;
+    const storageMod = (await import("@/lib/offline-storage")) as unknown as {
+      __store: Map<string, ReportDraft>;
+      saveDraft: (d: ReportDraft) => Promise<void>;
+    };
     storageMod.__store.clear();
 
     const draft = {
