@@ -9,7 +9,7 @@ interface GetApkModalProps {
 }
 
 const GITHUB_REPO = "Prem6232/ResQAi";
-const LATEST_APK_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/ResQAi-mobile.apk`;
+const LATEST_APK_URL = `https://github.com/${GITHUB_REPO}/releases/download/latest/ResQAi-mobile.apk`;
 const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases`;
 
 export function GetApkModal({ open, onOpenChange }: GetApkModalProps) {

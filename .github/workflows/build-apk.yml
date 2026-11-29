@@ -112,6 +112,7 @@ jobs:
             4. Launch ResQAi and connect.
           draft: false
           prerelease: false
+          make_latest: true
           files: |
             release-artifacts/ResQAi-mobile.apk
             release-artifacts/app-release.apk

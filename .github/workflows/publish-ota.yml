@@ -64,6 +64,7 @@ jobs:
             - **Notes:** ${{ github.event.head_commit.message || 'Incremental app update' }}
           draft: false
           prerelease: false
+          make_latest: false
           files: |
             apps/mobile/ota-manifest.json
             apps/mobile/ota-bundle-android.zip

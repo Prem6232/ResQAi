@@ -107,7 +107,7 @@ class Settings(BaseSettings):
     # Mobile OTA Updates (Expo Updates Protocol v1 backed by GitHub Releases)
     MOBILE_OTA_MANIFEST_URL: str = "https://github.com/Prem6232/ResQAi/releases/download/ota-latest/ota-manifest.json"
     MOBILE_OTA_BUNDLE_URL: str = "https://github.com/Prem6232/ResQAi/releases/download/ota-latest/ota-bundle-android.zip"
-    MOBILE_APK_DOWNLOAD_URL: str = "https://github.com/Prem6232/ResQAi/releases/latest/download/ResQAi-mobile.apk"
+    MOBILE_APK_DOWNLOAD_URL: str = "https://github.com/Prem6232/ResQAi/releases/download/latest/ResQAi-mobile.apk"
 
     # Push Notifications ($0 Firebase Cloud Messaging HTTP v1 + optional Expo Push token)
     FCM_SERVICE_ACCOUNT_JSON: str = ""
