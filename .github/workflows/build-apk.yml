@@ -64,7 +64,9 @@ jobs:
 
       - name: Build Android APK
         working-directory: apps/mobile/android
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        env:
+          JAVA_TOOL_OPTIONS: -XX:MaxMetaspaceSize=1024m
+        run: ./gradlew assembleRelease --no-daemon --no-parallel --max-workers=2 --stacktrace
 
       - name: Prepare APK Artifacts
         run: |
