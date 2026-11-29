@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional, List, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from shapely.geometry import Point
 from geoalchemy2.shape import from_shape, to_shape
@@ -11,13 +12,15 @@ from geoalchemy2.shape import from_shape, to_shape
 from app.core.exceptions import AppException, NotFoundError, ForbiddenError
 from app.core.outbox import create_outbox_event
 from app.common.spatial import haversine_distance, coarsen_coordinates, normalize_legacy_coords_to_bhopal
-from app.modules.realtime.publisher import broadcast_outbox_event
+from app.modules.realtime.publisher import broadcast_outbox_event, build_public_alert_payload
 from app.models.entities import Report, Incident, IncidentReport, MediaAsset, TrustedContact, User, AuditLog
 from app.modules.media.schemas import MediaAssetResponse
 from app.modules.media.service import get_media_url
 from app.modules.citizen.schemas import (
+    GeoPointInput,
     SOSRequest,
     ReportCreateRequest,
+    ReportLocationUpdateRequest,
     ReportResponse,
     TrustedContactCreate,
     TrustedContactResponse,
@@ -27,11 +30,30 @@ from app.modules.citizen.schemas import (
 
 logger = logging.getLogger("sentinelgrid.citizen.service")
 
+UNKNOWN_LOCATION_LABEL = "LOCATION UNKNOWN — Call Citizen"
+
+
+def _is_location_unknown(loc: Optional[GeoPointInput]) -> bool:
+    if loc is None or loc.lat is None or loc.lng is None:
+        return True
+    if getattr(loc, "location_unknown", False) or getattr(loc, "locationUnknown", False):
+        return True
+    if str(loc.source or "").strip().lower() == "unknown":
+        return True
+    if abs(float(loc.lat)) < 1e-6 and abs(float(loc.lng)) < 1e-6:
+        return True
+    return False
+
+
 def build_report_response(report: Report) -> ReportResponse:
     """Transform Report entity to schema matching frontend contract."""
     point = to_shape(report.location)
     lng = float(point.x)
     lat = float(point.y)
+    loc_unknown = (
+        (abs(lat) < 1e-6 and abs(lng) < 1e-6)
+        or (report.location_label or "").startswith("LOCATION UNKNOWN")
+    )
 
     from sqlalchemy.orm import attributes
     state = attributes.instance_state(report)
@@ -55,9 +77,15 @@ def build_report_response(report: Report) -> ReportResponse:
             )
 
     incident_id = None
+    incident_status = None
     loaded_links = state.dict.get("incident_links")
     if loaded_links:
-        incident_id = str(loaded_links[0].incident_id)
+        first_link = loaded_links[0]
+        incident_id = str(first_link.incident_id)
+        link_state = attributes.instance_state(first_link)
+        linked_inc = link_state.dict.get("incident")
+        if linked_inc is not None:
+            incident_status = linked_inc.status
 
     created_iso = report.created_at.replace(tzinfo=timezone.utc).isoformat() if report.created_at else datetime.now(timezone.utc).isoformat()
 
@@ -74,7 +102,8 @@ def build_report_response(report: Report) -> ReportResponse:
         location={
             "lat": lat,
             "lng": lng,
-            "source": "gps" if report.channel == "sos" else "manual_map",
+            "source": "unknown" if loc_unknown else ("gps" if report.channel == "sos" else "manual_map"),
+            "locationUnknown": loc_unknown,
         },
         locationLabel=report.location_label or "Coordinates Broadcasted",
         location_label=report.location_label or "Coordinates Broadcasted",
@@ -85,6 +114,8 @@ def build_report_response(report: Report) -> ReportResponse:
         delivery_state=report.delivery_state,
         incidentId=incident_id,
         incident_id=incident_id,
+        incidentStatus=incident_status,
+        incident_status=incident_status,
         cancelledReason=report.cancelled_reason,
         cancelled_reason=report.cancelled_reason,
         synthetic=True,
@@ -103,7 +134,10 @@ async def create_sos_beacon(
     if payload.idempotency_key:
         stmt = (
             select(Report)
-            .options(selectinload(Report.media_assets), selectinload(Report.incident_links))
+            .options(
+                selectinload(Report.media_assets),
+                selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+            )
             .where(Report.idempotency_key == payload.idempotency_key)
         )
         res = await db.execute(stmt)
@@ -111,7 +145,11 @@ async def create_sos_beacon(
         if existing:
             return build_report_response(existing), False
 
-    geom = from_shape(Point(payload.location.lng, payload.location.lat), srid=4326)
+    loc_unknown = _is_location_unknown(payload.location)
+    loc_source = "unknown" if loc_unknown else (payload.location.source or "gps")
+    lat_val = 0.0 if loc_unknown else float(payload.location.lat)
+    lng_val = 0.0 if loc_unknown else float(payload.location.lng)
+    geom = from_shape(Point(lng_val, lat_val), srid=4326)
     report = Report(
         reporter_id=user.id,
         channel="sos",
@@ -119,7 +157,11 @@ async def create_sos_beacon(
         urgency="critical",
         raw_text=payload.note or "CRITICAL PERSONAL SOS",
         location=geom,
-        location_label=payload.location_label or "Bhopal Metro · Coordinates Broadcasted",
+        location_label=(
+            UNKNOWN_LOCATION_LABEL
+            if loc_unknown
+            else (payload.location_label or "Bhopal Metro · Coordinates Broadcasted")
+        ),
         status="submitted",
         processing_state="received",
         delivery_state="received_by_server",
@@ -128,11 +170,11 @@ async def create_sos_beacon(
     db.add(report)
     await db.flush()
 
-    # Spatial auto-clustering into existing incident or spawn new incident
+    # Spatial auto-clustering into existing incident or spawn new incident (never cluster unknown locations)
     from app.modules.operator.service import cluster_report_to_incident
-    clustered_inc = await cluster_report_to_incident(db, report)
+    clustered_inc = await cluster_report_to_incident(db, report, location_source=loc_source)
 
-    # Outbox event for sub-second asynchronous notification
+    # Outbox event for sub-second asynchronous notification (operators + submitting citizen)
     outbox_ev = await create_outbox_event(
         session=db,
         aggregate_type="Report",
@@ -142,24 +184,57 @@ async def create_sos_beacon(
             "report_id": str(report.id),
             "reporter_id": str(user.id),
             "incident_id": str(clustered_inc.id),
-            "lat": payload.location.lat,
-            "lng": payload.location.lng,
+            "lat": lat_val,
+            "lng": lng_val,
+            "source": loc_source,
+            "location_unknown": loc_unknown,
             "urgency": "critical",
             "category": "personal_safety",
             "channel": "sos",
             "created_at": report.created_at.isoformat() if report.created_at else datetime.utcnow().isoformat(),
         }
     )
-    await db.commit()
+    outbox_batch = [outbox_ev]
+    if not loc_unknown:
+        # Sanitized public campus critical alert (coarsened, zero PII)
+        public_alert_ev = await create_outbox_event(
+            session=db,
+            aggregate_type="Incident",
+            aggregate_id=clustered_inc.id,
+            event_type="incident.critical_alert",
+            payload=build_public_alert_payload(clustered_inc),
+        )
+        outbox_batch.append(public_alert_ev)
     try:
-        await broadcast_outbox_event(outbox_ev)
-    except Exception as e:
-        logger.warning(f"Failed immediate broadcast for OUTBOX_SOS_CREATED: {e}")
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if payload.idempotency_key:
+            dup_stmt = (
+                select(Report)
+                .options(
+                    selectinload(Report.media_assets),
+                    selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+                )
+                .where(Report.idempotency_key == payload.idempotency_key)
+            )
+            existing = (await db.execute(dup_stmt)).scalar_one_or_none()
+            if existing:
+                return build_report_response(existing), False
+        raise
+    for ev in outbox_batch:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
 
     # Reload with relationships
     stmt = (
         select(Report)
-        .options(selectinload(Report.media_assets), selectinload(Report.incident_links))
+        .options(
+            selectinload(Report.media_assets),
+            selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+        )
         .where(Report.id == report.id)
     )
     reloaded = (await db.execute(stmt)).scalar_one()
@@ -177,7 +252,10 @@ async def create_citizen_report(
     if payload.idempotency_key:
         stmt = (
             select(Report)
-            .options(selectinload(Report.media_assets), selectinload(Report.incident_links))
+            .options(
+                selectinload(Report.media_assets),
+                selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+            )
             .where(Report.idempotency_key == payload.idempotency_key)
         )
         res = await db.execute(stmt)
@@ -190,7 +268,11 @@ async def create_citizen_report(
         if str(payload.category).lower().strip() in {"personal_sos", "sos"}
         else payload.category
     )
-    geom = from_shape(Point(payload.location.lng, payload.location.lat), srid=4326)
+    loc_unknown = _is_location_unknown(payload.location)
+    loc_source = "unknown" if loc_unknown else (payload.location.source or "gps")
+    lat_val = 0.0 if loc_unknown else float(payload.location.lat)
+    lng_val = 0.0 if loc_unknown else float(payload.location.lng)
+    geom = from_shape(Point(lng_val, lat_val), srid=4326)
     report = Report(
         reporter_id=user.id,
         channel=payload.channel or "form",
@@ -198,7 +280,11 @@ async def create_citizen_report(
         urgency=payload.urgency or "high",
         raw_text=payload.text,
         location=geom,
-        location_label=payload.location_label or "Bhopal Metro Location",
+        location_label=(
+            UNKNOWN_LOCATION_LABEL
+            if loc_unknown
+            else (payload.location_label or "Bhopal Metro Location")
+        ),
         status="submitted",
         processing_state="received",
         delivery_state="received_by_server",
@@ -207,8 +293,10 @@ async def create_citizen_report(
     db.add(report)
     await db.flush()
 
-    # Associate uploaded media assets if provided
+    # Associate uploaded media assets if provided (only unclaimed assets uploaded by this user)
     if payload.media_asset_ids:
+        from app.modules.media.service import extract_uploader_id_from_s3_key
+
         for media_id_str in payload.media_asset_ids:
             try:
                 media_uuid = uuid.UUID(media_id_str)
@@ -216,15 +304,17 @@ async def create_citizen_report(
                 m_res = await db.execute(m_stmt)
                 asset = m_res.scalar_one_or_none()
                 if asset and asset.report_id is None:
-                    asset.report_id = report.id
+                    uploader_id = extract_uploader_id_from_s3_key(asset.s3_key)
+                    if uploader_id is None or uploader_id == str(user.id):
+                        asset.report_id = report.id
             except ValueError:
                 pass
 
-    # Spatial auto-clustering into existing incident or spawn new incident
+    # Spatial auto-clustering into existing incident or spawn new incident (never cluster unknown locations)
     from app.modules.operator.service import cluster_report_to_incident
-    clustered_inc = await cluster_report_to_incident(db, report)
+    clustered_inc = await cluster_report_to_incident(db, report, location_source=loc_source)
 
-    # Transactional outbox event
+    # Transactional outbox event (operators + submitting citizen)
     outbox_ev = await create_outbox_event(
         session=db,
         aggregate_type="Report",
@@ -237,20 +327,56 @@ async def create_citizen_report(
             "category": normalized_category,
             "channel": report.channel,
             "urgency": report.urgency,
-            "lat": payload.location.lat,
-            "lng": payload.location.lng,
+            "lat": lat_val,
+            "lng": lng_val,
+            "source": loc_source,
+            "location_unknown": loc_unknown,
         }
     )
-    await db.commit()
+    outbox_batch = [outbox_ev]
+    if not loc_unknown:
+        # Sanitized public campus alert (coarsened, zero PII)
+        public_alert_type = (
+            "incident.critical_alert" if clustered_inc.urgency == "critical" else "alert.broadcast"
+        )
+        public_alert_ev = await create_outbox_event(
+            session=db,
+            aggregate_type="Incident",
+            aggregate_id=clustered_inc.id,
+            event_type=public_alert_type,
+            payload=build_public_alert_payload(clustered_inc),
+        )
+        outbox_batch.append(public_alert_ev)
     try:
-        await broadcast_outbox_event(outbox_ev)
-    except Exception as e:
-        logger.warning(f"Failed immediate broadcast for report.created: {e}")
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if payload.idempotency_key:
+            dup_stmt = (
+                select(Report)
+                .options(
+                    selectinload(Report.media_assets),
+                    selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+                )
+                .where(Report.idempotency_key == payload.idempotency_key)
+            )
+            existing = (await db.execute(dup_stmt)).scalar_one_or_none()
+            if existing:
+                return build_report_response(existing), False
+        raise
+    for ev in outbox_batch:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
 
     # Reload with relationships
     stmt = (
         select(Report)
-        .options(selectinload(Report.media_assets), selectinload(Report.incident_links))
+        .options(
+            selectinload(Report.media_assets),
+            selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+        )
         .where(Report.id == report.id)
     )
     reloaded = (await db.execute(stmt)).scalar_one()
@@ -260,7 +386,10 @@ async def list_citizen_reports(db: AsyncSession, user: User) -> List[ReportRespo
     """List reports strictly authored by the authenticated citizen (Server-side RBAC)."""
     stmt = (
         select(Report)
-        .options(selectinload(Report.media_assets), selectinload(Report.incident_links))
+        .options(
+            selectinload(Report.media_assets),
+            selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+        )
         .where(Report.reporter_id == user.id)
         .order_by(Report.created_at.desc())
     )
@@ -277,7 +406,10 @@ async def get_citizen_report(db: AsyncSession, user: User, report_id: str) -> Re
 
     stmt = (
         select(Report)
-        .options(selectinload(Report.media_assets), selectinload(Report.incident_links))
+        .options(
+            selectinload(Report.media_assets),
+            selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+        )
         .where(Report.id == report_uuid)
     )
     res = await db.execute(stmt)
@@ -362,11 +494,86 @@ async def cancel_citizen_report(
     # Re-query
     stmt = (
         select(Report)
-        .options(selectinload(Report.media_assets), selectinload(Report.incident_links))
+        .options(
+            selectinload(Report.media_assets),
+            selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+        )
         .where(Report.id == report.id)
     )
     reloaded = (await db.execute(stmt)).scalar_one()
     return build_report_response(reloaded)
+
+
+async def update_citizen_report_location(
+    db: AsyncSession,
+    user: User,
+    report_id: str,
+    payload: ReportLocationUpdateRequest,
+) -> ReportResponse:
+    """Attach a late-acquired GPS fix to an existing report sent with unknown location."""
+    if _is_location_unknown(payload.location):
+        raise AppException(400, "INVALID_GPS_FIX", "Valid non-zero GPS coordinates are required.")
+
+    try:
+        report_uuid = uuid.UUID(report_id)
+    except ValueError:
+        raise NotFoundError("Invalid report ID")
+
+    stmt = (
+        select(Report)
+        .options(
+            selectinload(Report.media_assets),
+            selectinload(Report.incident_links).selectinload(IncidentReport.incident),
+        )
+        .where(Report.id == report_uuid)
+    )
+    report = (await db.execute(stmt)).scalar_one_or_none()
+    if not report:
+        raise NotFoundError("Report not found")
+    if report.reporter_id != user.id:
+        raise ForbiddenError("Access denied: You can only update your own report")
+
+    lat_val = float(payload.location.lat)
+    lng_val = float(payload.location.lng)
+    geom = from_shape(Point(lng_val, lat_val), srid=4326)
+    report.location = geom
+    report.location_label = payload.location_label or "Live GPS Fix Acquired"
+
+    outbox_batch = []
+    if report.incident_links:
+        for link in report.incident_links:
+            inc = link.incident
+            if inc and ((inc.location_label or "").startswith("LOCATION UNKNOWN") or "LOCATION UNKNOWN" in (inc.title or "")):
+                inc.location = geom
+                inc.location_label = report.location_label
+                if "LOCATION UNKNOWN" in (inc.title or ""):
+                    inc.title = f"Incident {inc.public_code} · {inc.category.replace('_', ' ').title()}"
+                inc.updated_at = datetime.utcnow()
+                outbox_batch.append(
+                    await create_outbox_event(
+                        session=db,
+                        aggregate_type="Incident",
+                        aggregate_id=inc.id,
+                        event_type="incident.updated",
+                        payload={
+                            "incident_id": str(inc.id),
+                            "reporter_id": str(user.id),
+                            "lat": lat_val,
+                            "lng": lng_val,
+                            "location_unknown": False,
+                            "reason": "Late GPS fix attached by citizen device",
+                        },
+                    )
+                )
+
+    await db.commit()
+    for ev in outbox_batch:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
+
+    return build_report_response(report)
 
 # --- Trusted Contacts ---
 
@@ -458,8 +665,9 @@ async def get_nearby_alerts(
     """
     stmt = (
         select(Incident)
-        .where(Incident.status.notin_(["resolved", "closed", "cancelled"]))
+        .where(Incident.status.notin_(["resolved", "closed", "cancelled", "duplicate"]))
         .order_by(Incident.created_at.desc())
+        .limit(100)
     )
     res = await db.execute(stmt)
     incidents = res.scalars().all()
@@ -468,13 +676,27 @@ async def get_nearby_alerts(
     q_lat, q_lng = normalize_legacy_coords_to_bhopal(lat, lng)
     for inc in incidents:
         point = to_shape(inc.location)
-        inc_lat, inc_lng = normalize_legacy_coords_to_bhopal(float(point.y), float(point.x))
+        raw_inc_lat, raw_inc_lng = float(point.y), float(point.x)
+        if (inc.location_label or "").startswith("LOCATION UNKNOWN") or (abs(raw_inc_lat) < 1e-6 and abs(raw_inc_lng) < 1e-6):
+            continue
+        inc_lat, inc_lng = normalize_legacy_coords_to_bhopal(raw_inc_lat, raw_inc_lng)
 
-        distance_km = haversine_distance(q_lat, q_lng, inc_lat, inc_lng)
+        is_private = bool(inc.hide_precise_location or inc.category == "personal_safety")
+        # Coarsen before computing distances so callers cannot trilaterate exact incident coordinates.
+        coarsened = coarsen_coordinates(inc_lat, inc_lng, grid_size=0.005 if is_private else 0.002)
+        coarsened_lat, coarsened_lng = coarsened.lat, coarsened.lng
+        distance_km = haversine_distance(q_lat, q_lng, coarsened_lat, coarsened_lng)
         if distance_km <= radius_km:
-            coarsened = coarsen_coordinates(inc_lat, inc_lng, grid_size=0.001)
-            coarsened_lat, coarsened_lng = coarsened.lat, coarsened.lng
-            dist_label = f"{int(distance_km * 1000)}m away" if distance_km < 1.0 else f"{distance_km:.1f}km away"
+            if is_private:
+                dist_label = "Active area alert"
+                public_loc = None
+            else:
+                if distance_km <= 0.5:
+                    dist_label = "Within 500m"
+                else:
+                    rounded_km = max(0.5, round(distance_km * 2.0) / 2.0)
+                    dist_label = f"~{rounded_km:.1f}km away"
+                public_loc = {"lat": coarsened_lat, "lng": coarsened_lng}
 
             status_map = {
                 "reported": "Incident Reported",
@@ -489,7 +711,7 @@ async def get_nearby_alerts(
             tone = "active" if inc.urgency in ["critical", "high"] else "warning"
             safe_location_label = (
                 "Bhopal Metro Area"
-                if (inc.hide_precise_location or inc.category == "personal_safety")
+                if is_private
                 else (inc.location_label or "Bhopal Metro")
             )
 
@@ -504,7 +726,7 @@ async def get_nearby_alerts(
                     status_label=status_label,
                     tone=tone,
                     coarsened=True,
-                    location={"lat": coarsened_lat, "lng": coarsened_lng},
+                    location=public_loc,
                 )
             )
 
@@ -540,5 +762,5 @@ async def request_citizen_data_deletion(
         requestId=str(audit.id),
         status="queued",
         recordedAt=now_iso,
-        message="Deletion request logged for administrator review and compliance fulfillment.",
+        message="Deletion request logged for manual administrator review (no automated erasure job is configured).",
     )

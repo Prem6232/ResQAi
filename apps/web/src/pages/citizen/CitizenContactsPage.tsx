@@ -63,7 +63,9 @@ export function CitizenContactsPage() {
     <div>
       <MobileHeader role="Citizen" />
       <h1 className="font-display text-2xl font-extrabold">Trusted contacts</h1>
-      <p className="mt-1 text-xs text-ink-700/50">They get your live location when you press SOS, if you enable sharing.</p>
+      <p className="mt-1 text-xs text-ink-700/50">
+        Emergency contacts saved on your profile for operator reference (automated contact SMS/push alerts are not active).
+      </p>
       <div className="mt-4 space-y-3">
         {contacts.length > 0 ? (
           contacts.map((c) => (

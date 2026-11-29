@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import AppException, NotFoundError, ForbiddenError
 from app.core.outbox import create_outbox_event
-from app.common.spatial import point_to_wkt, extract_lat_lng, normalize_legacy_coords_to_bhopal
+from app.common.spatial import point_to_wkt, extract_lat_lng, normalize_legacy_coords_to_bhopal, haversine_distance
 from app.routing.engine import calculate_route
 from app.models.entities import (
     User,
@@ -16,7 +16,9 @@ from app.models.entities import (
     Assignment,
     AssignmentEvent,
     Incident,
+    IncidentReport,
     IncidentStatusEvent,
+    Report,
     AuditLog,
 )
 from app.modules.responder.schemas import (
@@ -27,7 +29,11 @@ from app.modules.responder.schemas import (
     DispatchRecommendation,
     ResponderSelfProfileResponse,
 )
-from app.modules.realtime.publisher import broadcast_outbox_event
+from app.modules.realtime.publisher import (
+    attach_reporter_targets,
+    broadcast_outbox_event,
+    build_public_alert_payload,
+)
 
 logger = logging.getLogger("sentinelgrid.responder.service")
 
@@ -131,6 +137,90 @@ async def get_responder_self_profile(db: AsyncSession, user: User) -> ResponderS
         lastPingAt=last_ping_iso,
     )
 
+_ACTIVE_ASSIGNMENT_STATUSES = {"offered", "accepted", "en_route", "arrived", "on_scene"}
+
+
+def _has_other_active_assignments(owner: Any, exclude_assignment_id: uuid.UUID) -> bool:
+    """Check eagerly-loaded assignments relationship for any other active assignment."""
+    if not owner:
+        return False
+    from sqlalchemy.orm import attributes
+
+    try:
+        loaded = attributes.instance_state(owner).dict.get("assignments")
+    except Exception:
+        loaded = getattr(owner, "assignments", None)
+    if not loaded:
+        return False
+    return any(
+        getattr(other, "id", None) != exclude_assignment_id
+        and getattr(other, "status", None) in _ACTIVE_ASSIGNMENT_STATUSES
+        for other in loaded
+    )
+
+
+async def _expire_offer_and_reopen(
+    db: AsyncSession,
+    asg: Assignment,
+    now: datetime,
+    note_suffix: str = "Offer expired after 90 seconds deadline",
+) -> List[Any]:
+    """Mark an offered assignment expired, conditionally free unit & reopen incident, and queue outbox events."""
+    asg.status = "expired"
+    responder = getattr(asg, "responder", None)
+    if responder and responder.availability_status == "busy" and not _has_other_active_assignments(responder, asg.id):
+        responder.availability_status = "available" if getattr(responder, "is_on_duty", True) else "off_duty"
+    unit_label = getattr(responder, "unit_code", None) or str(asg.responder_id)
+
+    db.add(AssignmentEvent(
+        assignment_id=asg.id,
+        from_status="offered",
+        to_status="expired",
+        note=note_suffix,
+    ))
+
+    events: List[Any] = []
+    inc = getattr(asg, "incident", None)
+    if inc and inc.status == "assigned" and not _has_other_active_assignments(inc, asg.id):
+        inc.status = "confirmed"
+        inc.updated_at = now
+        db.add(IncidentStatusEvent(
+            incident_id=inc.id,
+            from_status="assigned",
+            to_status="confirmed",
+            actor_role="system",
+            note=f"Offer to unit {unit_label} expired; incident reopened for dispatch",
+        ))
+        events.append(await create_outbox_event(
+            session=db,
+            aggregate_type="Incident",
+            aggregate_id=inc.id,
+            event_type="alert.broadcast",
+            payload=build_public_alert_payload(inc),
+        ))
+
+    exp_payload = attach_reporter_targets(
+        {
+            "assignment_id": str(asg.id),
+            "incident_id": str(asg.incident_id),
+            "responder_id": str(asg.responder_id),
+            "unit_code": unit_label,
+            "expired_at": now.isoformat(),
+            "unanswered_dispatch": True,
+            "alert_level": "high",
+        },
+        inc,
+    )
+    events.append(await create_outbox_event(
+        session=db,
+        aggregate_type="Assignment",
+        aggregate_id=asg.id,
+        event_type="assignment.expired",
+        payload=exp_payload,
+    ))
+    return events
+
+
 async def get_active_assignments_for_user(db: AsyncSession, user: User) -> List[AssignmentResponse]:
     """Return active assignments for authenticated responder, expiring timed out offers."""
     stmt_prof = select(ResponderProfile).where(ResponderProfile.user_id == user.id)
@@ -142,7 +232,10 @@ async def get_active_assignments_for_user(db: AsyncSession, user: User) -> List[
 
     stmt = (
         select(Assignment)
-        .options(selectinload(Assignment.incident), selectinload(Assignment.events))
+        .options(
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Assignment.events),
+        )
         .where(
             Assignment.responder_id == profile.id,
             Assignment.status.in_(["offered", "accepted", "en_route", "arrived", "on_scene"])
@@ -157,36 +250,14 @@ async def get_active_assignments_for_user(db: AsyncSession, user: User) -> List[
 
     for asg in assignments:
         if asg.status == "offered" and asg.offer_deadline and now > asg.offer_deadline:
-            asg.status = "expired"
-            profile.availability_status = "available"
-            ev = AssignmentEvent(
-                assignment_id=asg.id,
-                from_status="offered",
-                to_status="expired",
-                note="Offer expired after 90 seconds deadline"
+            asg.responder = profile
+            has_other_resp_active = any(
+                other.id != asg.id and other.status in _ACTIVE_ASSIGNMENT_STATUSES
+                for other in assignments
             )
-            db.add(ev)
-            if asg.incident and asg.incident.status == "assigned":
-                asg.incident.status = "confirmed"
-                db.add(IncidentStatusEvent(
-                    incident_id=asg.incident.id,
-                    from_status="assigned",
-                    to_status="confirmed",
-                    actor_role="system",
-                    note=f"Offer to unit {profile.unit_code} expired; incident reopened for dispatch",
-                ))
-            expired_outbox_events.append(await create_outbox_event(
-                session=db,
-                aggregate_type="Assignment",
-                aggregate_id=asg.id,
-                event_type="assignment.expired",
-                payload={
-                    "assignment_id": str(asg.id),
-                    "incident_id": str(asg.incident_id),
-                    "responder_id": str(asg.responder_id),
-                    "expired_at": now.isoformat(),
-                },
-            ))
+            if not has_other_resp_active:
+                profile.availability_status = "available" if getattr(profile, "is_on_duty", True) else "off_duty"
+            expired_outbox_events.extend(await _expire_offer_and_reopen(db, asg, now))
         else:
             results.append(build_assignment_response(asg))
 
@@ -196,7 +267,7 @@ async def get_active_assignments_for_user(db: AsyncSession, user: User) -> List[
             try:
                 await broadcast_outbox_event(outbox_ev)
             except Exception as e:
-                logger.warning(f"Failed immediate broadcast for assignment.expired: {e}")
+                logger.warning(f"Failed immediate broadcast for {outbox_ev.event_type}: {e}")
 
     return results
 
@@ -242,7 +313,12 @@ async def respond_to_assignment_offer(
 
     stmt = (
         select(Assignment)
-        .options(selectinload(Assignment.incident), selectinload(Assignment.events))
+        .options(
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Assignment.incident).selectinload(Incident.assignments),
+            selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
+            selectinload(Assignment.events),
+        )
         .where(Assignment.id == asg_uuid)
     )
     asg = (await db.execute(stmt)).scalar_one_or_none()
@@ -259,12 +335,17 @@ async def respond_to_assignment_offer(
 
     now = datetime.utcnow()
     if asg.offer_deadline and now > asg.offer_deadline:
-        asg.status = "expired"
-        profile.availability_status = "available"
-        db.add(AssignmentEvent(assignment_id=asg.id, from_status="offered", to_status="expired", note="Offer expired"))
+        asg.responder = profile
+        exp_events = await _expire_offer_and_reopen(db, asg, now, note_suffix="Offer expired")
         await db.commit()
+        for ev in exp_events:
+            try:
+                await broadcast_outbox_event(ev)
+            except Exception as e:
+                logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
         raise AppException(400, "OFFER_EXPIRED", "The 90-second acceptance window has expired")
 
+    incident_status_changed = False
     if accept:
         asg.status = "accepted"
         asg.acknowledged_at = now
@@ -274,6 +355,8 @@ async def respond_to_assignment_offer(
         if asg.incident and asg.incident.status in ["reported", "under_review", "confirmed"]:
             prev_inc_status = asg.incident.status
             asg.incident.status = "assigned"
+            asg.incident.updated_at = now
+            incident_status_changed = True
             db.add(IncidentStatusEvent(
                 incident_id=asg.incident.id,
                 from_status=prev_inc_status,
@@ -288,9 +371,12 @@ async def respond_to_assignment_offer(
     else:
         asg.status = "declined"
         asg.acknowledged_at = now
-        profile.availability_status = "available"
-        if asg.incident and asg.incident.status == "assigned":
+        if not _has_other_active_assignments(profile, asg.id):
+            profile.availability_status = "available" if getattr(profile, "is_on_duty", True) else "off_duty"
+        if asg.incident and asg.incident.status == "assigned" and not _has_other_active_assignments(asg.incident, asg.id):
             asg.incident.status = "confirmed"
+            asg.incident.updated_at = now
+            incident_status_changed = True
             db.add(IncidentStatusEvent(
                 incident_id=asg.incident.id,
                 from_status="assigned",
@@ -321,27 +407,41 @@ async def respond_to_assignment_offer(
         details={"status": target_status, "reason": reason},
     ))
 
-    # Outbox event
-    outbox_ev = await create_outbox_event(
+    # Outbox event (includes submitting citizens so live receipts refresh)
+    outbox_events = []
+    outbox_events.append(await create_outbox_event(
         session=db,
         aggregate_type="Assignment",
         aggregate_id=asg.id,
         event_type="assignment.updated",
-        payload={
-            "assignment_id": str(asg.id),
-            "incident_id": str(asg.incident_id),
-            "responder_id": str(profile.id),
-            "unit_code": profile.unit_code,
-            "status": target_status,
-            "reason": reason,
-        }
-    )
+        payload=attach_reporter_targets(
+            {
+                "assignment_id": str(asg.id),
+                "incident_id": str(asg.incident_id),
+                "incident_status": asg.incident.status if asg.incident else None,
+                "responder_id": str(profile.id),
+                "unit_code": profile.unit_code,
+                "status": target_status,
+                "reason": reason,
+            },
+            asg.incident,
+        ),
+    ))
+    if incident_status_changed and asg.incident:
+        outbox_events.append(await create_outbox_event(
+            session=db,
+            aggregate_type="Incident",
+            aggregate_id=asg.incident.id,
+            event_type="alert.broadcast",
+            payload=build_public_alert_payload(asg.incident),
+        ))
 
     await db.commit()
-    try:
-        await broadcast_outbox_event(outbox_ev)
-    except Exception as e:
-        logger.warning(f"Failed immediate broadcast for assignment offer response: {e}")
+    for ev in outbox_events:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for assignment offer response: {e}")
     return build_assignment_response(asg)
 
 async def update_assignment_status_action(
@@ -363,7 +463,12 @@ async def update_assignment_status_action(
 
     stmt = (
         select(Assignment)
-        .options(selectinload(Assignment.incident), selectinload(Assignment.events), selectinload(Assignment.responder))
+        .options(
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Assignment.incident).selectinload(Incident.assignments),
+            selectinload(Assignment.events),
+            selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
+        )
         .where(Assignment.id == asg_uuid)
     )
     asg = (await db.execute(stmt)).scalar_one_or_none()
@@ -395,16 +500,19 @@ async def update_assignment_status_action(
     now = datetime.utcnow()
     note_text = explanation or reason or f"Transition to {normalized_target}"
     outbox_events = []
+    incident_status_changed = False
 
     if normalized_target == "failed":
         if not reason and not explanation:
             raise AppException(400, "REASON_REQUIRED", "Failure reason or explanation is mandatory when reporting a mission failure")
         asg.status = "failed"
-        if asg.responder:
-            asg.responder.availability_status = "available"
-        if asg.incident and asg.incident.status in ["assigned", "en_route"]:
+        if asg.responder and not _has_other_active_assignments(asg.responder, asg.id):
+            asg.responder.availability_status = "available" if getattr(asg.responder, "is_on_duty", True) else "off_duty"
+        if asg.incident and asg.incident.status in ["assigned", "en_route", "on_scene"] and not _has_other_active_assignments(asg.incident, asg.id):
             prev_inc_status = asg.incident.status
             asg.incident.status = "confirmed"
+            asg.incident.updated_at = now
+            incident_status_changed = True
             db.add(IncidentStatusEvent(
                 incident_id=asg.incident.id,
                 from_status=prev_inc_status,
@@ -414,31 +522,36 @@ async def update_assignment_status_action(
                 note=f"Mission escalated as failed; reopened for re-dispatch: {note_text}",
             ))
         
-        # Trigger urgent outbox failure notification
+        # Trigger urgent outbox failure notification (operators + submitting citizens)
         outbox_events.append(await create_outbox_event(
             session=db,
             aggregate_type="Assignment",
             aggregate_id=asg.id,
             event_type="assignment.failed",
-            payload={
-                "assignment_id": str(asg.id),
-                "incident_id": str(asg.incident_id),
-                "responder_id": str(asg.responder_id),
-                "explanation": note_text,
-            }
+            payload=attach_reporter_targets(
+                {
+                    "assignment_id": str(asg.id),
+                    "incident_id": str(asg.incident_id),
+                    "responder_id": str(asg.responder_id),
+                    "explanation": note_text,
+                },
+                asg.incident,
+            ),
         ))
 
     elif normalized_target == "completed":
         asg.status = "completed"
         asg.completed_at = now
-        if asg.responder:
-            asg.responder.availability_status = "available"
+        if asg.responder and not _has_other_active_assignments(asg.responder, asg.id):
+            asg.responder.availability_status = "available" if getattr(asg.responder, "is_on_duty", True) else "off_duty"
 
-        # Advance incident if this was primary active mission
-        if asg.incident:
+        # Advance incident only when non-terminal and no other unit remains active on this incident
+        if asg.incident and asg.incident.status not in ["resolved", "closed", "cancelled", "duplicate"] and not _has_other_active_assignments(asg.incident, asg.id):
             prev_inc_status = asg.incident.status
             asg.incident.status = "resolved"
             asg.incident.resolved_at = now
+            asg.incident.updated_at = now
+            incident_status_changed = True
             db.add(IncidentStatusEvent(
                 incident_id=asg.incident.id,
                 from_status=prev_inc_status,
@@ -452,6 +565,8 @@ async def update_assignment_status_action(
         asg.status = "en_route"
         if asg.incident and asg.incident.status == "assigned":
             asg.incident.status = "en_route"
+            asg.incident.updated_at = now
+            incident_status_changed = True
             db.add(IncidentStatusEvent(
                 incident_id=asg.incident.id,
                 from_status="assigned",
@@ -466,6 +581,8 @@ async def update_assignment_status_action(
         if asg.incident and asg.incident.status in ["assigned", "en_route"]:
             prev_inc_status = asg.incident.status
             asg.incident.status = "on_scene"
+            asg.incident.updated_at = now
+            incident_status_changed = True
             db.add(IncidentStatusEvent(
                 incident_id=asg.incident.id,
                 from_status=prev_inc_status,
@@ -496,20 +613,33 @@ async def update_assignment_status_action(
         details={"from": current_status, "to": asg.status, "reason": note_text},
     ))
 
-    # Outbox event
+    # Outbox event (routed to operators, responder, and submitting citizens)
     outbox_events.append(await create_outbox_event(
         session=db,
         aggregate_type="Assignment",
         aggregate_id=asg.id,
         event_type="assignment.updated",
-        payload={
-            "assignment_id": str(asg.id),
-            "incident_id": str(asg.incident_id),
-            "from_status": current_status,
-            "to_status": asg.status,
-            "reason": note_text,
-        }
+        payload=attach_reporter_targets(
+            {
+                "assignment_id": str(asg.id),
+                "incident_id": str(asg.incident_id),
+                "incident_status": asg.incident.status if asg.incident else None,
+                "responder_id": str(asg.responder_id),
+                "from_status": current_status,
+                "to_status": asg.status,
+                "reason": note_text,
+            },
+            asg.incident,
+        ),
     ))
+    if incident_status_changed and asg.incident:
+        outbox_events.append(await create_outbox_event(
+            session=db,
+            aggregate_type="Incident",
+            aggregate_id=asg.incident.id,
+            event_type="alert.broadcast",
+            payload=build_public_alert_payload(asg.incident),
+        ))
 
     await db.commit()
     for ev in outbox_events:
@@ -525,11 +655,33 @@ async def ingest_responder_location_ping(
     lat: float,
     lng: float
 ) -> Dict[str, Any]:
-    """Update responder GPS location telemetry, recalculate ETA, and broadcast responder.location."""
+    """Update responder GPS location telemetry, enforce duty/consent & jump checks, and broadcast responder.location."""
     profile = await get_responder_profile_for_user(db, user)
+    if not profile.is_on_duty:
+        raise AppException(409, "RESPONDER_OFF_DUTY", "Location pings are only accepted while responder is on duty.")
+    if not profile.share_location:
+        raise AppException(409, "LOCATION_SHARING_DISABLED", "Responder has disabled live location sharing.")
+
+    now = datetime.utcnow()
+    telemetry_warning = None
+    if profile.last_known_location is not None and profile.last_ping_at is not None:
+        prev_lat, prev_lng = extract_lat_lng(profile.last_known_location)
+        elapsed_s = max(1.0, (now - profile.last_ping_at).total_seconds())
+        if (abs(prev_lat) > 1e-6 or abs(prev_lng) > 1e-6) and elapsed_s <= 600.0:
+            jump_km = haversine_distance(prev_lat, prev_lng, lat, lng)
+            speed_kmh = (jump_km / elapsed_s) * 3600.0
+            if jump_km > 2.0 and speed_kmh > 250.0:
+                telemetry_warning = "implausible_jump"
+                logger.warning(
+                    "Implausible GPS jump for responder %s: %.2f km in %.1fs (%.0f km/h)",
+                    profile.unit_code,
+                    jump_km,
+                    elapsed_s,
+                    speed_kmh,
+                )
 
     profile.last_known_location = point_to_wkt(lat, lng)
-    profile.last_ping_at = datetime.utcnow()
+    profile.last_ping_at = now
 
     eta_min = None
     dist_km = None
@@ -555,11 +707,18 @@ async def ingest_responder_location_ping(
         active_asg.eta_minutes = eta_min
         incident_id_str = str(active_asg.incident_id)
 
-    outbox_ev = await create_outbox_event(
-        session=db,
+    # Persist responder coordinates & active assignment ETA without bloating outbox_events table
+    await db.commit()
+
+    from app.models.outbox import OutboxEvent
+
+    ephemeral_ev = OutboxEvent(
+        id=uuid.uuid4(),
         aggregate_type="ResponderProfile",
         aggregate_id=profile.id,
         event_type="responder.location",
+        status="published",
+        created_at=datetime.utcnow(),
         payload={
             "responder_id": str(profile.id),
             "responderId": str(profile.id),
@@ -573,13 +732,12 @@ async def ingest_responder_location_ping(
             "etaMinutes": eta_min,
             "distance_km": dist_km,
             "incident_id": incident_id_str,
+            "telemetry_warning": telemetry_warning,
         },
     )
 
-    await db.commit()
-
     try:
-        await broadcast_outbox_event(outbox_ev)
+        await broadcast_outbox_event(ephemeral_ev)
     except Exception as e:
         logger.warning(f"Failed immediate broadcast for responder.location: {e}")
 
@@ -589,6 +747,7 @@ async def ingest_responder_location_ping(
         "point": {"lat": lat, "lng": lng, "source": "gps"},
         "etaMinutes": eta_min,
         "distanceKm": dist_km,
+        **({"telemetryWarning": telemetry_warning} if telemetry_warning else {}),
     }
 
 async def append_assignment_notes(
@@ -675,12 +834,16 @@ async def auto_expire_assignment_offers(db: AsyncSession) -> int:
     """
     Background worker/routine to expire all pending assignment offers
     that have exceeded their 90-second deadline.
-    Emits assignment.expired outbox events and restores responder availability.
+    Emits assignment.expired outbox events, reopens assigned incidents, and restores responder availability.
     """
     now = datetime.utcnow()
     stmt = (
         select(Assignment)
-        .options(selectinload(Assignment.responder))
+        .options(
+            selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
+            selectinload(Assignment.incident).selectinload(Incident.assignments),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report),
+        )
         .where(
             Assignment.status == "offered",
             Assignment.offer_deadline <= now
@@ -693,29 +856,14 @@ async def auto_expire_assignment_offers(db: AsyncSession) -> int:
     expired_count = 0
     outbox_events = []
     for asg in expired_offers:
-        asg.status = "expired"
-        if asg.responder and asg.responder.availability_status == "busy":
-            asg.responder.availability_status = "available"
-
-        db.add(AssignmentEvent(
-            assignment_id=asg.id,
-            from_status="offered",
-            to_status="expired",
-            note="Offer expired automatically after 90 seconds response window"
-        ))
-
-        outbox_events.append(await create_outbox_event(
-            session=db,
-            aggregate_type="Assignment",
-            aggregate_id=asg.id,
-            event_type="assignment.expired",
-            payload={
-                "assignment_id": str(asg.id),
-                "incident_id": str(asg.incident_id),
-                "responder_id": str(asg.responder_id),
-                "expired_at": now.isoformat(),
-            }
-        ))
+        outbox_events.extend(
+            await _expire_offer_and_reopen(
+                db,
+                asg,
+                now,
+                note_suffix="Offer expired automatically after 90 seconds response window",
+            )
+        )
         expired_count += 1
 
     await db.commit()
@@ -723,7 +871,7 @@ async def auto_expire_assignment_offers(db: AsyncSession) -> int:
         try:
             await broadcast_outbox_event(ev)
         except Exception as e:
-            logger.warning(f"Failed immediate broadcast for assignment.expired: {e}")
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
     logger.info(f"Auto-expired {expired_count} pending assignment offer(s)")
     return expired_count
 

@@ -16,6 +16,12 @@ from app.models.report import Report
 from app.common.spatial import point_to_wkt, geojson_to_wkt_polygon
 
 async def seed_database():
+    from app.core.config import settings
+
+    if settings.ENVIRONMENT.lower() == "production" and os.getenv("SEED_DEMO_DATA", "").lower() != "true":
+        print("[SKIP] Demo data seeding disabled in production (set SEED_DEMO_DATA=true to override).")
+        return
+
     print("[INFO] Seeding ResQAi database with synthetic demo data...")
 
     async with AsyncSessionLocal() as session:

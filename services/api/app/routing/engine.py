@@ -1,8 +1,12 @@
 import logging
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from app.common.spatial import haversine_distance
 
 logger = logging.getLogger("sentinelgrid.routing")
+
+_OSRM_ROUTE_CACHE: Dict[Tuple[float, float, float, float, str], Tuple[float, float, int]] = {}
+_OSRM_CACHE_TTL_SECONDS = 60.0
 
 class StraightLineProvider:
     """
@@ -103,3 +107,43 @@ routing_engine = StraightLineProvider()
 def calculate_route(lat1: float, lng1: float, lat2: float, lng2: float) -> Tuple[float, int]:
     """Calculate distance in km and ETA in minutes using configured routing engine."""
     return routing_engine.calculate(lat1, lng1, lat2, lng2)
+
+
+async def calculate_route_async(
+    lat1: float,
+    lng1: float,
+    lat2: float,
+    lng2: float,
+    profile: str = "driving",
+) -> Tuple[float, int, str]:
+    """
+    Calculate road distance and ETA via OSRMProvider with TTL cache, falling back
+    to StraightLineProvider on timeout/unavailability and returning route source.
+    """
+    from app.core.config import settings
+
+    base_url = (getattr(settings, "OSRM_BASE_URL", "") or "").strip()
+    if not base_url:
+        dist_km, eta_min = StraightLineProvider.calculate(lat1, lng1, lat2, lng2)
+        return dist_km, eta_min, "estimated_straight_line"
+
+    cache_key = (
+        round(lat1, 4),
+        round(lng1, 4),
+        round(lat2, 4),
+        round(lng2, 4),
+        profile,
+    )
+    now = time.monotonic()
+    cached = _OSRM_ROUTE_CACHE.get(cache_key)
+    if cached and (now - cached[0]) <= _OSRM_CACHE_TTL_SECONDS:
+        return cached[1], cached[2], "osrm"
+
+    provider = OSRMProvider(base_url=base_url)
+    path = await provider.calculate_path(lat1, lng1, lat2, lng2, profile=profile)
+    dist_km = float(path["distanceKm"])
+    eta_min = int(path["durationMinutes"])
+    if path.get("source") == "osrm_baseline":
+        _OSRM_ROUTE_CACHE[cache_key] = (now, dist_km, eta_min)
+        return dist_km, eta_min, "osrm"
+    return dist_km, eta_min, "estimated_straight_line"

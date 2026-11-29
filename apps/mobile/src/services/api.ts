@@ -337,13 +337,38 @@ export const mobileApi = {
 
         const procState = String(item.processing_state || item.processingState || "received");
         const delivState = String(item.delivery_state || item.deliveryState || "received_by_server");
+        const incStatus = item.incident_status || item.incidentStatus ? String(item.incident_status || item.incidentStatus) : "";
         const isCancelled = procState === "cancelled" || Boolean(item.cancelled_reason || item.cancelledReason);
         const hasIncident = Boolean(item.incident_id || item.incidentId);
 
         let currentStep = 1;
         if (isCancelled) currentStep = 1;
-        else if (procState === "ai_complete") currentStep = hasIncident ? 3 : 2;
+        else if (incStatus === "resolved" || incStatus === "closed") currentStep = 4;
+        else if (incStatus === "assigned" || incStatus === "en_route" || incStatus === "on_scene" || incStatus === "arrived") currentStep = 3;
+        else if (incStatus === "confirmed" || incStatus === "under_review" || procState === "ai_complete") currentStep = hasIncident ? 3 : 2;
         else if (procState === "queued_for_ai") currentStep = 2;
+
+        let derivedStatus: CitizenReport["status"] = "in_review";
+        let derivedLabel = delivState === "received_by_server" ? "Received" : delivState;
+        if (isCancelled) {
+          derivedStatus = "false_alarm";
+          derivedLabel = "Cancelled";
+        } else if (incStatus === "resolved" || incStatus === "closed") {
+          derivedStatus = "resolved";
+          derivedLabel = "Resolved";
+        } else if (incStatus === "on_scene" || incStatus === "arrived") {
+          derivedStatus = "on_scene";
+          derivedLabel = "On Scene";
+        } else if (incStatus === "en_route") {
+          derivedStatus = "dispatched";
+          derivedLabel = "En Route";
+        } else if (incStatus === "assigned") {
+          derivedStatus = "dispatched";
+          derivedLabel = "Dispatched";
+        } else if (incStatus === "confirmed" || procState === "ai_complete") {
+          derivedStatus = "verified";
+          derivedLabel = incStatus === "confirmed" ? "Confirmed" : "In Review";
+        }
 
         return {
           id: item.id,
@@ -353,8 +378,8 @@ export const mobileApi = {
             hour: "2-digit",
             minute: "2-digit",
           }),
-          status: isCancelled ? "false_alarm" : procState === "ai_complete" ? "verified" : "in_review",
-          statusLabel: isCancelled ? "Cancelled" : delivState === "received_by_server" ? "Received" : delivState,
+          status: derivedStatus,
+          statusLabel: derivedLabel,
           currentStep,
           stepDetails: item.cancelled_reason || item.cancelledReason || item.text || "Report logged in PostGIS grid.",
           locationLabel: item.location_label || item.locationLabel || "Bhopal City Center",
@@ -432,12 +457,16 @@ export const mobileApi = {
     locationLabel: string;
     lat?: number;
     lng?: number;
+    accuracyMeters?: number;
+    source?: "gps" | "manual_map" | "unknown";
     channel?: "sos" | "form" | "voice";
     mediaAssetIds?: string[];
     voiceTranscript?: string;
   }): Promise<CitizenReport> {
-    const lat = input.lat ?? 23.2599;
-    const lng = input.lng ?? 77.4126;
+    const hasCoords =
+      typeof input.lat === "number" &&
+      typeof input.lng === "number" &&
+      input.source !== "unknown";
     const normalizedCategory =
       input.category === "personal_sos" ? "personal_safety" : input.category;
     const derivedChannel =
@@ -451,13 +480,22 @@ export const mobileApi = {
     const payload = {
       category: normalizedCategory,
       text: input.text || input.voiceTranscript || input.title,
-      location: {
-        lat,
-        lng,
-        accuracy_meters: 5.0,
-        source: "gps",
-      },
-      location_label: input.locationLabel || "Bhopal City Center",
+      location: hasCoords
+        ? {
+            lat: input.lat,
+            lng: input.lng,
+            ...(typeof input.accuracyMeters === "number"
+              ? { accuracy_meters: input.accuracyMeters }
+              : {}),
+            source: input.source || "manual_map",
+          }
+        : {
+            source: "unknown",
+            location_unknown: true,
+          },
+      location_label: hasCoords
+        ? input.locationLabel || "Bhopal Metro Location"
+        : "LOCATION UNKNOWN — Call Citizen",
       channel: derivedChannel,
       urgency: input.category === "personal_sos" ? "critical" : "high",
       idempotency_key: `rep_${Date.now()}_${Math.random().toString(36).substring(7)}`,
@@ -478,25 +516,40 @@ export const mobileApi = {
       statusLabel: res.deliveryState === "received_by_server" ? "Received" : "Submitted",
       currentStep: 2,
       stepDetails: "Persisted in PostgreSQL PostGIS, queued for AI triage & operator review.",
-      locationLabel: res.locationLabel || input.locationLabel || "Bhopal City Center",
+      locationLabel: res.locationLabel || payload.location_label,
       voiceTranscript: input.voiceTranscript,
-      location: { lat, lng },
+      ...(hasCoords ? { location: { lat: input.lat!, lng: input.lng! } } : {}),
     };
   },
 
-  async triggerSOS(coords?: { lat: number; lng: number }): Promise<CitizenReport> {
-    const lat = coords?.lat ?? 23.2599;
-    const lng = coords?.lng ?? 77.4126;
+  async triggerSOS(coords?: GeoPoint | null): Promise<CitizenReport> {
+    const hasRealCoords =
+      Boolean(coords) &&
+      coords?.source !== "unknown" &&
+      typeof coords?.lat === "number" &&
+      typeof coords?.lng === "number" &&
+      !(Math.abs(coords.lat) < 1e-6 && Math.abs(coords.lng) < 1e-6);
 
     const payload = {
-      location: {
-        lat,
-        lng,
-        accuracy_meters: 3.0,
-        source: "gps",
-      },
-      location_label: "Live Emergency SOS Telemetry (Bhopal)",
-      note: "Urgent SOS button activated from mobile app.",
+      location: hasRealCoords
+        ? {
+            lat: coords!.lat,
+            lng: coords!.lng,
+            ...(typeof coords!.accuracyMeters === "number"
+              ? { accuracy_meters: coords!.accuracyMeters }
+              : {}),
+            source: coords!.source || "gps",
+          }
+        : {
+            source: "unknown",
+            location_unknown: true,
+          },
+      location_label: hasRealCoords
+        ? "Live Emergency SOS Telemetry"
+        : "LOCATION UNKNOWN — Call Citizen",
+      note: hasRealCoords
+        ? "Urgent SOS button activated from mobile app."
+        : "Urgent SOS triggered without GPS lock — call citizen immediately.",
       idempotency_key: `sos_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     };
 
@@ -511,12 +564,33 @@ export const mobileApi = {
       category: "personal_sos",
       timestamp: "Just now",
       status: "received",
-      statusLabel: "Received · Awaiting operator triage",
+      statusLabel: hasRealCoords
+        ? "Received · Awaiting operator triage"
+        : "Location Unknown · Call Expected",
       currentStep: 1,
-      stepDetails: "Emergency SOS transmitted to Bhopal control room for immediate operator confirmation.",
-      locationLabel: res.locationLabel || "Bhopal Central · Coordinates Broadcasted",
-      location: { lat, lng },
+      stepDetails: hasRealCoords
+        ? "Emergency SOS transmitted to control room for immediate operator confirmation."
+        : "SOS delivered without GPS fix; operators flagged to call you immediately.",
+      locationLabel: res.locationLabel || payload.location_label,
+      ...(hasRealCoords ? { location: { lat: coords!.lat, lng: coords!.lng } } : {}),
     };
+  },
+
+  async updateReportLocation(reportId: string, coords: GeoPoint): Promise<void> {
+    await this.request(`/citizen/reports/${reportId}/location`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        location: {
+          lat: coords.lat,
+          lng: coords.lng,
+          ...(typeof coords.accuracyMeters === "number"
+            ? { accuracy_meters: coords.accuracyMeters }
+            : {}),
+          source: coords.source || "gps",
+        },
+        location_label: "Live GPS Fix Acquired",
+      }),
+    });
   },
 
   // 4. Nearby Alerts

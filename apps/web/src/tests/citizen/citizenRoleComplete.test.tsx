@@ -213,6 +213,32 @@ describe("Complete Citizen Role Functional & Bugfix Suite", () => {
       );
     });
     expect(await screen.findByText("Receipt Route Reached")).toBeTruthy();
+
+    // B02: Denied GPS permission sends source:'unknown' without Bhopal center fallback
+    Object.defineProperty(globalThis.navigator, "geolocation", {
+      value: {
+        getCurrentPosition: (_s: unknown, err: (e: unknown) => void) => err(new Error("Denied")),
+      },
+      configurable: true,
+    });
+    mockApi.submitReport.mockResolvedValueOnce(makeReport({ id: "rep-sos-nogps", channel: "sos" }));
+    renderWithCitizenProviders(
+      <Routes>
+        <Route path="/citizen/sos" element={<SOSSubmitPage />} />
+        <Route path="/citizen/reports/:id" element={<p>NoGPS Receipt Reached</p>} />
+      </Routes>,
+      "/citizen/sos"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Send SOS now" }));
+    await waitFor(() => {
+      expect(mockApi.submitReport).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          channel: "sos",
+          location: { lat: 0, lng: 0, source: "unknown" },
+          locationLabel: "LOCATION UNKNOWN — Call Citizen",
+        })
+      );
+    });
   });
 
   it("completes multi-step DetailedReportPage wizard with Water & Flood category and shows error if submit fails", async () => {
@@ -324,6 +350,82 @@ describe("Complete Citizen Role Functional & Bugfix Suite", () => {
     );
 
     expect(await screen.findByText("No active broadcast notices in your proximity.")).toBeTruthy();
+
+    // Also refreshes when public campus alert.broadcast / incident.critical_alert events arrive
+    mockApi.alerts.mockResolvedValueOnce([
+      {
+        id: "alt_SOS-99",
+        category: "personal_safety",
+        title: "Personal safety · Bhopal Metro Area",
+        distanceLabel: "150m away",
+        statusLabel: "Reported",
+        tone: "active",
+        coarsened: true,
+        location: { lat: 23.26, lng: 77.413 },
+      },
+    ]);
+    mockLiveState.events = [
+      { id: "ev-alert-2", type: "incident.critical_alert", occurredAt: "2026-11-27T08:11:00Z", payload: {} },
+    ];
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <OfflineSyncProvider>
+          <MemoryRouter>
+            <CitizenAlertsPage />
+          </MemoryRouter>
+        </OfflineSyncProvider>
+      </QueryClientProvider>
+    );
+
+    expect((await screen.findAllByText("Personal safety · Bhopal Metro Area")).length).toBeGreaterThan(0);
+  });
+
+  it("refreshes ReportReceiptPage on assignment.updated and displays live dispatch status", async () => {
+    mockApi.getReport.mockResolvedValueOnce(
+      makeReport({ id: "rep-live-1", incidentId: "inc-501", incidentStatus: "reported" })
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <OfflineSyncProvider>
+          <MemoryRouter initialEntries={["/citizen/reports/rep-live-1"]}>
+            <Routes>
+              <Route path="/citizen/reports/:id" element={<ReportReceiptPage />} />
+            </Routes>
+          </MemoryRouter>
+        </OfflineSyncProvider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("Received by server")).toBeTruthy();
+
+    mockApi.getReport.mockResolvedValueOnce(
+      makeReport({ id: "rep-live-1", incidentId: "inc-501", incidentStatus: "en_route" })
+    );
+    mockLiveState.events = [
+      {
+        id: "ev-asg-upd-1",
+        type: "assignment.updated",
+        occurredAt: "2026-11-27T08:12:00Z",
+        incidentId: "inc-501",
+        payload: { to_status: "en_route", incident_status: "en_route" },
+      },
+    ];
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <OfflineSyncProvider>
+          <MemoryRouter initialEntries={["/citizen/reports/rep-live-1"]}>
+            <Routes>
+              <Route path="/citizen/reports/:id" element={<ReportReceiptPage />} />
+            </Routes>
+          </MemoryRouter>
+        </OfflineSyncProvider>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("Dispatch: en route")).toBeTruthy();
+    expect(screen.getByText(/Responder en route to your location/i)).toBeTruthy();
   });
 
   it("displays Cancelled status in MyReportsHistoryPage and handles cancellation & AppException error in ReportReceiptPage", async () => {

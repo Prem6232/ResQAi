@@ -212,7 +212,13 @@ def test_operator_merge_reports_relinks_reports_and_writes_outbox():
     db.delete = AsyncMock()
     db.commit = AsyncMock()
 
-    with patch("app.modules.operator.service.create_outbox_event", AsyncMock()) as mock_outbox:
+    merge_ev = MagicMock(event_type="incident.merged")
+    alert_ev = MagicMock(event_type="alert.broadcast")
+
+    with (
+        patch("app.modules.operator.service.create_outbox_event", AsyncMock(side_effect=[merge_ev, alert_ev])) as mock_outbox,
+        patch("app.modules.operator.service.broadcast_outbox_event", AsyncMock()) as mock_bcast,
+    ):
         merged = _drive_coro(
             merge_reports_action(db, operator, str(target.id), [str(report_id)], "Duplicate smoke reports")
         )
@@ -220,7 +226,8 @@ def test_operator_merge_reports_relinks_reports_and_writes_outbox():
     assert merged.id == target.id
     assert len(merged.report_links) == 1
     assert isinstance(merged.report_links[0], IncidentReport)
-    mock_outbox.assert_awaited_once()
+    assert mock_outbox.await_count == 2
+    assert mock_bcast.await_count == 2
     audit = next(call.args[0] for call in db.add.call_args_list if isinstance(call.args[0], AuditLog))
     assert audit.action == "MERGE_REPORTS"
 
@@ -272,16 +279,24 @@ def test_operator_dispatch_responder_offer_rejects_unapproved_and_broadcasts_val
     db_ok.flush = AsyncMock()
     db_ok.commit = AsyncMock()
     fake_outbox = MagicMock(event_type="assignment.offered")
+    inc_outbox = MagicMock(event_type="incident.updated")
+    alert_outbox = MagicMock(event_type="alert.broadcast")
 
     with (
-        patch("app.modules.operator.service.create_outbox_event", AsyncMock(return_value=fake_outbox)),
+        patch(
+            "app.modules.operator.service.create_outbox_event",
+            AsyncMock(side_effect=[fake_outbox, inc_outbox, alert_outbox]),
+        ),
         patch("app.modules.operator.service.broadcast_outbox_event", AsyncMock()) as mock_broadcast,
     ):
         dispatched = _drive_coro(dispatch_responder_offer(db_ok, operator, str(incident.id), str(approved.id), "Dispatch now"))
 
     assert dispatched.distance_km < 5.0
     assert approved.availability_status == "busy"
-    mock_broadcast.assert_awaited_once_with(fake_outbox)
+    assert mock_broadcast.await_count == 3
+    mock_broadcast.assert_any_await(fake_outbox)
+    mock_broadcast.assert_any_await(inc_outbox)
+    mock_broadcast.assert_any_await(alert_outbox)
 
 
 def test_responder_accept_and_transitions_preserve_from_status_and_broadcast_events():
@@ -311,9 +326,10 @@ def test_responder_accept_and_transitions_preserve_from_status_and_broadcast_eve
     db.add = MagicMock()
     db.commit = AsyncMock()
     offer_outbox = MagicMock(event_type="assignment.updated")
+    offer_alert = MagicMock(event_type="alert.broadcast")
 
     with (
-        patch("app.modules.responder.service.create_outbox_event", AsyncMock(return_value=offer_outbox)),
+        patch("app.modules.responder.service.create_outbox_event", AsyncMock(side_effect=[offer_outbox, offer_alert])),
         patch("app.modules.responder.service.broadcast_outbox_event", AsyncMock()) as mock_broadcast,
     ):
         resp_dto = _drive_coro(respond_to_assignment_offer(db, responder_user, str(asg.id), accept=True, reason="Rolling"))
@@ -323,7 +339,9 @@ def test_responder_accept_and_transitions_preserve_from_status_and_broadcast_eve
     inc_ev = next(c.args[0] for c in db.add.call_args_list if isinstance(c.args[0], IncidentStatusEvent))
     assert inc_ev.from_status == "confirmed"
     assert inc_ev.to_status == "assigned"
-    mock_broadcast.assert_awaited_once_with(offer_outbox)
+    assert mock_broadcast.await_count == 2
+    mock_broadcast.assert_any_await(offer_outbox)
+    mock_broadcast.assert_any_await(offer_alert)
 
     # Now advance en_route -> arrived -> completed
     for target, expected_inc_from, expected_inc_to in [
@@ -341,9 +359,10 @@ def test_responder_accept_and_transitions_preserve_from_status_and_broadcast_eve
         step_db.add = MagicMock()
         step_db.commit = AsyncMock()
         step_ev = MagicMock(event_type="assignment.updated")
+        step_alert = MagicMock(event_type="alert.broadcast")
 
         with (
-            patch("app.modules.responder.service.create_outbox_event", AsyncMock(return_value=step_ev)),
+            patch("app.modules.responder.service.create_outbox_event", AsyncMock(side_effect=[step_ev, step_alert])),
             patch("app.modules.responder.service.broadcast_outbox_event", AsyncMock()) as mock_step_bcast,
         ):
             _drive_coro(update_assignment_status_action(step_db, responder_user, str(asg.id), target, reason=f"Step {target}"))
@@ -351,7 +370,9 @@ def test_responder_accept_and_transitions_preserve_from_status_and_broadcast_eve
         step_inc_ev = next(c.args[0] for c in step_db.add.call_args_list if isinstance(c.args[0], IncidentStatusEvent))
         assert step_inc_ev.from_status == expected_inc_from
         assert step_inc_ev.to_status == expected_inc_to
-        mock_step_bcast.assert_awaited_once_with(step_ev)
+        assert mock_step_bcast.await_count == 2
+        mock_step_bcast.assert_any_await(step_ev)
+        mock_step_bcast.assert_any_await(step_alert)
 
     assert responder_prof.availability_status == "available"
 
@@ -401,28 +422,30 @@ def test_responder_notes_idor_and_location_ping_normalization_and_offer_expiry()
     db_ping = MagicMock()
     db_ping.execute = AsyncMock(side_effect=[ping_prof_res, ping_asg_res])
     db_ping.commit = AsyncMock()
-    loc_outbox = MagicMock(event_type="responder.location")
 
     with (
-        patch("app.modules.responder.service.create_outbox_event", AsyncMock(return_value=loc_outbox)),
+        patch("app.modules.responder.service.create_outbox_event", AsyncMock()) as mock_create_outbox,
         patch("app.modules.responder.service.broadcast_outbox_event", AsyncMock()) as mock_loc_bcast,
     ):
         ping_res = _drive_coro(ingest_responder_location_ping(db_ping, owner_prof.user, 23.2599, 77.4126))
 
     assert ping_res["distanceKm"] < 5.0
     assert ping_res["etaMinutes"] < 15
-    mock_loc_bcast.assert_awaited_once_with(loc_outbox)
+    mock_create_outbox.assert_not_awaited()
+    mock_loc_bcast.assert_awaited_once()
+    assert mock_loc_bcast.call_args.args[0].event_type == "responder.location"
 
-    # Auto-expire broadcasts expired events and restores availability
+    # Auto-expire broadcasts expired events and restores availability (using a dedicated unit with no other active mission)
+    idle_prof = _make_responder("F-3")
+    idle_prof.availability_status = "busy"
     expired_offer = Assignment(
         id=uuid.uuid4(),
         incident_id=incident.id,
-        responder_id=owner_prof.id,
+        responder_id=idle_prof.id,
         status="offered",
         offer_deadline=datetime.utcnow() - timedelta(seconds=10),
     )
-    owner_prof.availability_status = "busy"
-    expired_offer.responder = owner_prof
+    expired_offer.responder = idle_prof
     exp_res = MagicMock()
     exp_res.scalars.return_value.all.return_value = [expired_offer]
     db_exp = MagicMock()
@@ -439,5 +462,5 @@ def test_responder_notes_idor_and_location_ping_normalization_and_offer_expiry()
 
     assert count == 1
     assert expired_offer.status == "expired"
-    assert owner_prof.availability_status == "available"
+    assert idle_prof.availability_status == "available"
     mock_exp_bcast.assert_awaited_once_with(exp_outbox)

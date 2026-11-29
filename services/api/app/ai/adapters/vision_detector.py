@@ -233,13 +233,22 @@ class VisionDetectorAdapter(BaseAIAdapter):
     """
 
     async def predict(self, s3_key: Optional[str] = None, file_bytes: Optional[bytes] = None) -> VisionDetectionSchema:
-        if not self.is_mock:
-            try:
-                return await self._live_detection(s3_key, file_bytes)
-            except Exception as e:
-                logger.warning(f"Live vision detection failed: {e}. Falling back to mock detection.")
+        if self.is_mock:
+            return self._mock_detection()
 
-        return self._mock_detection()
+        try:
+            return await self._live_detection(s3_key, file_bytes)
+        except Exception as e:
+            logger.error("Live vision detection failed: %s", e)
+            return VisionDetectionSchema(
+                pipeline="fire_smoke",
+                finding="unavailable",
+                modelScore=None,
+                modelVersion="unavailable",
+                adapter="unavailable",
+                explanation=f"Live fire/smoke vision model unavailable ({e}). Manual operator review required.",
+                boundingBoxes=[],
+            )
 
     def _mock_detection(self) -> VisionDetectionSchema:
         return VisionDetectionSchema(

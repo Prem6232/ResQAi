@@ -295,8 +295,16 @@ export default function App() {
         locationLabel: newRep.locationLabel,
         voiceTranscript: newRep.voiceTranscript,
         channel: newRep.voiceTranscript ? "voice" : undefined,
-        lat: deviceLocation.lat,
-        lng: deviceLocation.lng,
+        ...(isRealGPS
+          ? {
+              lat: deviceLocation.lat,
+              lng: deviceLocation.lng,
+              accuracyMeters: deviceLocation.accuracyMeters,
+              source: "gps" as const,
+            }
+          : {
+              source: "unknown" as const,
+            }),
       });
       setReports((prev) => [savedReport, ...prev]);
     } catch (e) {
@@ -310,9 +318,9 @@ export default function App() {
         statusLabel: "In review",
         currentStep: 2,
         stepDetails: "Received by control room. Triage & proximity matching in progress.",
-        locationLabel: newRep.locationLabel,
+        locationLabel: isRealGPS ? newRep.locationLabel : "LOCATION UNKNOWN — Call Citizen",
         voiceTranscript: newRep.voiceTranscript,
-        location: { lat: deviceLocation.lat, lng: deviceLocation.lng },
+        ...(isRealGPS ? { location: { lat: deviceLocation.lat, lng: deviceLocation.lng } } : {}),
       };
       setReports((prev) => [reportItem, ...prev]);
     }
@@ -406,7 +414,8 @@ export default function App() {
         case "home":
           return (
             <CitizenHomeScreen
-              currentLocation={deviceLocation}
+              currentLocation={isRealGPS ? deviceLocation : undefined}
+              isRealGPS={isRealGPS}
               onReportCreated={handleCreateReport}
               onNavigateToReports={() => setCitizenTab("reports")}
             />

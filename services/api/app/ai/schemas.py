@@ -4,17 +4,21 @@ from typing import Optional, List, Dict, Any
 class TextAssessmentSchema(BaseModel):
     suggestedCategory: str
     suggestedUrgency: str
-    modelScore: float
+    modelScore: Optional[float] = None
     scoreMeaning: str = "Relative classifier score, not probability the incident is real."
     reviewRequired: bool = False
     explanation: str
     modelVersion: str = "distilbert-emergency-v1-mock"
+    adapter: str = "live_model"
 
 class VoiceTranscriptionSchema(BaseModel):
-    transcript: str
+    transcript: str = ""
     detectedLanguage: str = "en-IN (English / Hinglish)"
-    confidence: float = 0.95
+    confidence: Optional[float] = 0.95
     modelVersion: str = "faster-whisper-medium-mock"
+    adapter: str = "live_model"
+    reviewRequired: bool = False
+    unverified: bool = False
 
 class VisionBoundingBox(BaseModel):
     x: float

@@ -113,6 +113,9 @@ class _WhisperRuntime:
             detectedLanguage=detected_lang,
             confidence=confidence,
             modelVersion=f"faster-whisper-small-ct2-{self.compute_type}",
+            adapter="live_model",
+            reviewRequired=(confidence < 0.70),
+            unverified=(confidence < 0.70),
         )
 
 
@@ -143,13 +146,22 @@ class VoiceTranscriberAdapter(BaseAIAdapter):
     """
 
     async def predict(self, s3_key: Optional[str] = None, file_bytes: Optional[bytes] = None) -> VoiceTranscriptionSchema:
-        if not self.is_mock:
-            try:
-                return await self._live_transcribe(s3_key, file_bytes)
-            except Exception as e:
-                logger.warning(f"Live voice transcription failed: {e}. Falling back to benchmark mock transcript.")
+        if self.is_mock:
+            return self._mock_transcribe()
 
-        return self._mock_transcribe()
+        try:
+            return await self._live_transcribe(s3_key, file_bytes)
+        except Exception as e:
+            logger.error("Live voice transcription failed: %s", e)
+            return VoiceTranscriptionSchema(
+                transcript="",
+                detectedLanguage="unavailable",
+                confidence=None,
+                modelVersion="unavailable",
+                adapter="unavailable",
+                reviewRequired=True,
+                unverified=True,
+            )
 
     def _mock_transcribe(self) -> VoiceTranscriptionSchema:
         return VoiceTranscriptionSchema(
@@ -157,6 +169,9 @@ class VoiceTranscriberAdapter(BaseAIAdapter):
             detectedLanguage="en-IN (English / Hinglish)",
             confidence=0.95,
             modelVersion="faster-whisper-medium-mock",
+            adapter="labelled_demo_adapter",
+            reviewRequired=True,
+            unverified=True,
         )
 
     async def _live_transcribe(self, s3_key: Optional[str], file_bytes: Optional[bytes]) -> VoiceTranscriptionSchema:

@@ -102,9 +102,12 @@ export function OperatorCommandCenter() {
     if (
       latest.type === "report.received" ||
       latest.type === "incident.updated" ||
+      latest.type === "incident.merged" ||
+      latest.type === "incident.split" ||
       latest.type === "ai.assessment.ready" ||
       latest.type === "assignment.offered" ||
       latest.type === "assignment.updated" ||
+      latest.type === "assignment.expired" ||
       latest.type === "assignment.failed"
     ) {
       void loadDashboard();
@@ -123,12 +126,28 @@ export function OperatorCommandCenter() {
           title: "AI triage assessment ready",
           description: "Evidence & duplicate matching refreshed.",
         });
+      } else if (latest.type === "assignment.expired") {
+        pushToast({
+          title: "Dispatch offer expired",
+          description: "90s offer timed out; unit freed and incident reopened.",
+        });
+        if (audioAlertsEnabled) playAlertChime("offer");
       } else if (latest.type === "assignment.failed") {
         pushToast({
           title: "Responder escalated mission failure",
           description: "Immediate re-dispatch review needed.",
         });
         if (audioAlertsEnabled) playAlertChime("offer");
+      } else if (latest.type === "incident.merged") {
+        pushToast({
+          title: "Incidents merged",
+          description: "Command queue refreshed with combined report evidence.",
+        });
+      } else if (latest.type === "incident.split") {
+        pushToast({
+          title: "Report split into new incident",
+          description: "Queue refreshed with separated incident.",
+        });
       }
     }
   }, [events, incident?.id, loadDashboard, loadSelectedIncidentData, pushToast, audioAlertsEnabled]);
@@ -267,18 +286,42 @@ export function OperatorCommandCenter() {
                       Voice Transcript ({detail.evidence.voice.detectedLanguage})
                     </span>
                     <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
-                      {Math.round(detail.evidence.voice.confidence * 100)}%
+                      {detail.evidence.voice.confidence != null
+                        ? `${Math.round(detail.evidence.voice.confidence * 100)}%`
+                        : "UNAVAILABLE"}
+                      {detail.evidence.voice.unverified ? " · UNVERIFIED" : ""}
                     </span>
                   </div>
                   <p className="mt-1.5 text-slate-700 leading-relaxed">
-                    "{detail.evidence.voice.transcript}"
+                    {detail.evidence.voice.transcript
+                      ? `"${detail.evidence.voice.transcript}"`
+                      : "Live voice transcription unavailable. Review manually."}
                   </p>
                 </div>
               ) : null}
 
               {/* Text Assessment */}
               {detail?.evidence?.text ? (
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs">
+                <>
+                  {detail.evidence.text.suggestedCategory === "unavailable" ? (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                      AI triage unavailable — verify incident category and urgency manually before dispatch.
+                    </div>
+                  ) : detail.evidence.text.suggestedCategory !== incident.category ||
+                    detail.evidence.text.suggestedUrgency !== incident.urgency ? (
+                    <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+                      <span className="font-bold">AI / Incident Mismatch:</span> AI suggests{" "}
+                      <span className="font-bold">
+                        {detail.evidence.text.suggestedCategory.replaceAll("_", " ").toUpperCase()} ({detail.evidence.text.suggestedUrgency.toUpperCase()})
+                      </span>{" "}
+                      vs current{" "}
+                      <span className="font-bold">
+                        {incident.category.replaceAll("_", " ").toUpperCase()} ({incident.urgency.toUpperCase()})
+                      </span>
+                      . Verify and override below if needed.
+                    </div>
+                  ) : null}
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slate-800">
                       AI Suggested: {detail.evidence.text.suggestedCategory.replaceAll("_", " ").toUpperCase()}
@@ -297,7 +340,8 @@ export function OperatorCommandCenter() {
                   <p className="mt-1.5 text-slate-600 leading-relaxed">
                     {detail.evidence.text.explanation}
                   </p>
-                </div>
+                  </div>
+                </>
               ) : null}
 
               {/* HITL Rule notice */}
@@ -329,7 +373,13 @@ export function OperatorCommandCenter() {
                     >
                       {recommendations.map((rec) => (
                         <option key={rec.responderId} value={rec.responderId}>
-                          {rec.displayName} ({rec.unitCode}) · ETA: {rec.etaMinutes} min · {rec.distanceKm} km
+                          {rec.displayName} ({rec.unitCode}) ·{" "}
+                          {rec.etaMinutes != null && rec.distanceKm != null
+                            ? `ETA: ${rec.etaMinutes} min · ${rec.distanceKm} km`
+                            : "Location unknown"}
+                          {rec.availabilityStatus && rec.availabilityStatus !== "available"
+                            ? ` · ${rec.availabilityStatus.toUpperCase()}`
+                            : ""}
                         </option>
                       ))}
                     </select>
@@ -352,7 +402,10 @@ export function OperatorCommandCenter() {
               <div className="space-y-2">
                 <Button
                   className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 shadow-sm transition"
-                  disabled={!dispatchTargetId}
+                  disabled={
+                    !dispatchTargetId ||
+                    ["resolved", "closed", "cancelled", "duplicate"].includes(incident.status)
+                  }
                   onClick={() => setModal("dispatch")}
                 >
                   <Send className="mr-1.5 h-3.5 w-3.5" />

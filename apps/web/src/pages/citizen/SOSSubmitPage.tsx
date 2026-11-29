@@ -14,14 +14,15 @@ export function SOSSubmitPage() {
 
   const handleSendSOS = async () => {
     setError(null);
-    const coords = geo.consent && geo.point.source === "gps" ? geo.point : (await geo.request()) ?? geo.point;
+    const gpsCoords = geo.consent && geo.point.source === "gps" ? geo.point : await geo.request();
+    const coords = gpsCoords ?? { lat: 0, lng: 0, source: "unknown" as const };
     try {
       const result = await submit.mutateAsync({
         category: "personal_safety",
         text: "SOS from citizen app",
         location: coords,
         locationLabel:
-          coords.source === "gps" ? "Citizen SOS GPS Location" : "Bhopal Metro SOS Location",
+          coords.source === "gps" ? "Citizen SOS GPS Location" : "LOCATION UNKNOWN — Call Citizen",
         channel: "sos",
       });
       if ("report" in result && result.report) nav(routes.citizen.report(result.report.id));

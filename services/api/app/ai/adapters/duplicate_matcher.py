@@ -147,12 +147,12 @@ class DuplicateMatcherAdapter(BaseAIAdapter):
     """
 
     def get_model_version(self) -> str:
-        """Return active ONNX model identifier in live mode or heuristic fallback identifier."""
+        """Return active ONNX model identifier in live mode or explicit unavailable/mock identifier."""
         if not self.is_mock:
             try:
                 return _get_runtime().model_version
             except Exception:
-                pass
+                return "unavailable"
         return "heuristic-v1"
 
     async def score_incident_pair(
@@ -365,7 +365,8 @@ class DuplicateMatcherAdapter(BaseAIAdapter):
                         cands.sort(key=lambda item: item.score, reverse=True)
                         return cands
                     except Exception as e:
-                        logger.warning("Remote duplicate matcher failed: %s. Falling back to local/heuristic.", e)
+                        logger.error("Remote duplicate matcher failed: %s", e)
+                        raise RuntimeError(f"Live duplicate matcher unavailable: {e}") from e
 
                 try:
                     return await asyncio.to_thread(
@@ -375,10 +376,8 @@ class DuplicateMatcherAdapter(BaseAIAdapter):
                         nearby,
                     )
                 except Exception as e:
-                    logger.warning(
-                        "Live ONNX duplicate matcher failed: %s. Falling back to spatial heuristic.",
-                        e,
-                    )
+                    logger.error("Live ONNX duplicate matcher failed: %s", e)
+                    raise RuntimeError(f"Live duplicate matcher unavailable: {e}") from e
 
             for inc, dist_m in nearby:
                 score, signals, rec = _heuristic_pair_score(dist_m, category, inc.category)

@@ -119,16 +119,22 @@ def test_sos_beacon_idempotency_and_realtime_broadcast():
         idempotencyKey="sos-key-2",
     )
 
+    public_alert_outbox = MagicMock(event_type="incident.critical_alert")
+    outbox_side_effects = [sos_outbox, public_alert_outbox]
+
     with (
         patch("app.modules.operator.service.cluster_report_to_incident", AsyncMock(return_value=fake_inc)),
-        patch("app.modules.citizen.service.create_outbox_event", AsyncMock(return_value=sos_outbox)),
+        patch("app.modules.citizen.service.create_outbox_event", AsyncMock(side_effect=outbox_side_effects)),
         patch("app.modules.citizen.service.broadcast_outbox_event", AsyncMock()) as mock_bcast,
     ):
         dto_new, created_new = _drive_coro(create_sos_beacon(db, citizen, fresh_payload))
 
     assert created_new is True
     assert dto_new.locationLabel == "Bhopal Metro · Coordinates Broadcasted"
-    mock_bcast.assert_awaited_once_with(sos_outbox)
+    # Two events are broadcast: OUTBOX_SOS_CREATED for operators/citizen + incident.critical_alert for campus
+    assert mock_bcast.await_count == 2
+    mock_bcast.assert_any_await(sos_outbox)
+    mock_bcast.assert_any_await(public_alert_outbox)
 
 
 def test_create_report_media_ownership_guard_and_broadcast():
@@ -191,16 +197,22 @@ def test_create_report_media_ownership_guard_and_broadcast():
         idempotencyKey="rep-media-1",
     )
 
+    public_alert_outbox = MagicMock(event_type="alert.broadcast")
+    outbox_side_effects = [rep_outbox, public_alert_outbox]
+
     with (
         patch("app.modules.operator.service.cluster_report_to_incident", AsyncMock(return_value=fake_inc)),
-        patch("app.modules.citizen.service.create_outbox_event", AsyncMock(return_value=rep_outbox)),
+        patch("app.modules.citizen.service.create_outbox_event", AsyncMock(side_effect=outbox_side_effects)),
         patch("app.modules.citizen.service.broadcast_outbox_event", AsyncMock()) as mock_bcast,
     ):
         _drive_coro(create_citizen_report(db, citizen, req))
 
     assert unlinked_asset.report_id == added_report["rep"].id
     assert claimed_asset.report_id == foreign_report_id
-    mock_bcast.assert_awaited_once_with(rep_outbox)
+    # Two events are broadcast: report.created for operators/citizen + alert.broadcast for campus
+    assert mock_bcast.await_count == 2
+    mock_bcast.assert_any_await(rep_outbox)
+    mock_bcast.assert_any_await(public_alert_outbox)
 
 
 def test_citizen_rbac_idempotent_cancel_and_post_dispatch_guard():

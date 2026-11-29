@@ -22,7 +22,14 @@ export function MyReportsHistoryPage() {
     if (
       latest.type === "report.received" ||
       latest.type === "report.cancelled" ||
-      latest.type === "incident.updated"
+      latest.type === "incident.updated" ||
+      latest.type === "incident.merged" ||
+      latest.type === "incident.split" ||
+      latest.type === "ai.assessment.ready" ||
+      latest.type === "assignment.offered" ||
+      latest.type === "assignment.updated" ||
+      latest.type === "assignment.expired" ||
+      latest.type === "assignment.failed"
     ) {
       void queryClient.invalidateQueries({ queryKey: ["my-reports"] });
     }
@@ -37,12 +44,23 @@ export function MyReportsHistoryPage() {
       <div className="space-y-3">
         {q.data?.map((r) => {
           const isCancelled = r.processingState === "cancelled" || Boolean(r.cancelledReason);
+          const hasLiveStatus = !isCancelled && r.incidentStatus && r.incidentStatus !== "reported";
           const badgeLabel = isCancelled
             ? "Cancelled"
-            : r.deliveryState === "received_by_server"
-              ? "Received"
-              : "Not delivered";
-          const badgeTone = isCancelled ? "neutral" : r.deliveryState === "received_by_server" ? "ok" : "warn";
+            : hasLiveStatus
+              ? r.incidentStatus!.replaceAll("_", " ")
+              : r.deliveryState === "received_by_server"
+                ? "Received"
+                : "Not delivered";
+          const badgeTone = isCancelled
+            ? "neutral"
+            : hasLiveStatus
+              ? r.incidentStatus === "resolved" || r.incidentStatus === "closed"
+                ? "ok"
+                : "info"
+              : r.deliveryState === "received_by_server"
+                ? "ok"
+                : "warn";
           return (
             <Link key={r.id} to={routes.citizen.report(r.id)} className="block rounded-3xl bg-white p-4 shadow-card">
               <div className="flex items-start justify-between gap-3">

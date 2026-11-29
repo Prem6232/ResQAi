@@ -123,10 +123,15 @@ class DispatchRecommendation(BaseModel):
     displayName: str
     responderType: str
     capabilities: List[str]
-    distanceKm: float
-    etaMinutes: int
+    distanceKm: Optional[float] = None
+    etaMinutes: Optional[int] = None
     score: float
     matchReason: str
+    availabilityStatus: str = "available"
+    locationUnknown: bool = False
+    locationStale: bool = False
+    lastSeenLabel: Optional[str] = None
+    routeSource: str = "estimated_straight_line"
 
 
 class ResponderSelfProfileResponse(BaseModel):

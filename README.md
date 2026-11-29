@@ -134,10 +134,10 @@ ResQAi/
 │           └── components/        # SOS radar button, report wizard, WebView Leaflet tactical map
 │
 ├── services/api/                  # FastAPI + SQLAlchemy 2.0 Async + GeoAlchemy2 + Alembic
-│   ├── Dockerfile                 # Slim API image (`hf_bootstrap` + `alembic` + `seed` + `uvicorn`)
+│   ├── Dockerfile                 # Slim API image (`hf_bootstrap` + `alembic` + `uvicorn`; prod seeding disabled)
 │   ├── .dockerignore              # Prevents local `.env` / `models/` overrides inside cloud builds
 │   ├── migrations/                # Alembic revisions (`0001_initial_postgis_schema`, `0002_media_asset_nullable_report`)
-│   ├── scripts/seed.py            # Synthetic Bhopal demo users, geofences, responders & incidents
+│   ├── scripts/seed.py            # Synthetic Bhopal demo users, geofences, responders & incidents (dev-only by default)
 │   ├── tests/                     # Pytest unit, integration, ASGI & E2E T1–T25 suites (140 tests)
 │   └── app/
 │       ├── main.py                # FastAPI ASGI entrypoint, lifespan preload & inline outbox poller
@@ -181,10 +181,10 @@ All four models are open-weight (`$0` API fees), support English, Romanized Hing
 ## 🔒 Core Architectural Guarantees
 
 1. **Transactional Outbox Ingestion**: `POST /api/v1/citizen/sos` and `POST /api/v1/citizen/reports` commit reports and `OutboxEvent` rows atomically (`HTTP 201`), preventing dropped emergencies even when AI workers are offline. Events drain either through Celery + Redis or Render's lightweight inline poller (`AI_INLINE_OUTBOX_POLL_SECONDS=2.0`).
-2. **PostGIS 150m Spatial Auto-Clustering**: `ST_DWithin` groups incoming reports within `150m` and `10 minutes` into a single active incident to prevent control-room alert storms.
-3. **Human-in-the-Loop Dispatch & 90s Auto-Rollover**: Only vetted responders (`is_approved = true`) appear in ranked dispatch recommendations (`OSRM` road ETA + Haversine fallback). Sent offers enforce a `90s` acceptance countdown before escalating.
-4. **Dual-Channel Isolated WebSockets**: `/ws?token=<jwt>` (and `/api/v1/ws?token=<jwt>`) delivers operator/responder live updates, supports reconnect replay via `?since=<iso8601>`, and isolates private tactical channels from citizen broadcasts (which coarsen locations to a ~100m privacy grid). Works with Redis Pub/Sub or in-memory single-container broadcast when `REDIS_URL=""`.
-5. **Immutable Audit Ledger**: Operational actions, logins, overrides, vetting approvals, and GDPR deletion requests append to `audit_logs` with zero edit or delete endpoints (`HTTP 405 Method Not Allowed`).
+2. **Geo-Spatial Auto-Clustering**: `cluster_report_to_incident` groups incoming reports with known GPS coordinates within `150m`, matching category, urgency compatibility (`personal_safety` & critical SOS stay isolated), and `10 minutes` into a single active incident to prevent control-room alert storms.
+3. **Human-in-the-Loop Dispatch & 90s Auto-Rollover**: Only vetted, available responders (`is_approved = true`) appear in ranked dispatch recommendations (`OSRM` road ETA + Haversine fallback). Sent offers enforce a `90s` acceptance countdown expired automatically by both Celery Beat and the inline outbox loop before reopening the incident.
+4. **Dual-Channel Isolated WebSockets**: `/ws?token=<jwt>` (and `/api/v1/ws?token=<jwt>`) delivers operator/responder live updates, supports reconnect replay via `?since=<iso8601>`, and isolates private tactical channels from citizen broadcasts (nearby alerts coarsen public coordinates, quantize distances to `0.5km` steps, and omit pins/distances for `personal_safety`). Works with Redis Pub/Sub or in-memory single-container broadcast when `REDIS_URL=""` (with DB-backed refresh rotation fallback).
+5. **Immutable Audit Ledger**: Operational actions, logins, overrides, vetting approvals, and manual deletion-review requests append to `audit_logs` with zero edit or delete endpoints (`HTTP 405 Method Not Allowed`).
 6. **Cloud Database & Storage Resilience**: [`config.py`](services/api/app/core/config.py) automatically converts `postgres://` / `?sslmode=require` into `asyncpg` TLS settings, disables statement caching on PgBouncer transaction poolers (`:6543` / `-pooler`), and supports MinIO, Supabase S3, Cloudflare R2 (`S3_ADDRESSING_STYLE`), and AWS S3.
 
 ---
@@ -193,7 +193,7 @@ All four models are open-weight (`$0` API fees), support English, Romanized Hing
 
 | Role | Surfaces | Capabilities |
 | :--- | :--- | :--- |
-| **Citizen** | Web (`/citizen*`) + Android APK | Sub-second SOS radar button, guided report wizard (text, voice recording, camera/photo upload, live MuRIL preview), offline draft queue (`idb-keyval`), report receipt timeline & cancel guard, coarsened nearby alerts, trusted contacts (up to 5), privacy deletion request. |
+| **Citizen** | Web (`/citizen*`) + Android APK | Sub-second SOS radar button (with unknown-GPS fallback & follow-up fix), guided report wizard (text, voice recording, camera/photo upload, live MuRIL preview), offline draft queue (`idb-keyval`), report receipt timeline & cancel guard, privacy-coarsened nearby alerts, saved emergency contacts directory (up to 3; SMS/push dispatch not active), manual privacy deletion request. |
 | **Responder** | Web (`/responder*`) + Android APK | On-duty toggle, 90-second incoming dispatch offer modal with sound alerts, mission state progression (`en_route` → `on_scene` → `resolved`), operational notes, route map guidance, live GPS coordinate telemetry (`POST /api/v1/responder/location`). |
 | **Operator** | Web (`/operator*`) | Live Leaflet command map with operating-area perimeter, triage report queue, AI evidence breakdown (transcript, bounding boxes, duplicate scores), side-by-side duplicate merge/split review, ranked responder dispatch recommendations, manual urgency/category override. |
 | **Admin** | Web (`/admin*`) | Responder onboarding approval/vetting table, GeoJSON polygon operating-area editor (`PUT /api/v1/admin/operating-area`), drill mode toggle, operational analytics charts, append-only audit log explorer. |
@@ -273,11 +273,11 @@ To stay within Render Free's 512 MB RAM ceiling while running all 4 real neural 
 
 1. **Models Storage (`Hugging Face Hub`)**: [`ml/scripts/upload_to_hf_hub.py`](ml/scripts/upload_to_hf_hub.py) uploads only the 21 lean runtime weights & configs (`1,903.94 MiB`) to `Yuv0801/resqai-indian-emergency-models`.
 2. **PostgreSQL + PostGIS & Media Storage (`Supabase`)**: Uses Supabase's IPv4 Session Pooler (`?sslmode=require`) + S3-compatible private bucket (`S3_ADDRESSING_STYLE=path`).
-3. **API & Inline Outbox Relay (`Render`)**: Defined in [`render.yaml`](render.yaml) with `AI_ADAPTER_MODE=live`, `AI_PRELOAD_ON_STARTUP=false`, `AI_INLINE_OUTBOX_POLL_SECONDS=2.0`, `REDIS_URL=""`, `ML_INFERENCE_BASE_URL`, and `ML_INFERENCE_API_KEY`. [`services/api/.dockerignore`](services/api/.dockerignore) ensures local `.env` files are never baked into Docker images.
+3. **API & Inline Outbox Relay (`Render`)**: Defined in [`render.yaml`](render.yaml) (`ENVIRONMENT=production`, `AI_ADAPTER_MODE=live`, `AI_PRELOAD_ON_STARTUP=false`, `AI_INLINE_OUTBOX_POLL_SECONDS=2.0`, `REDIS_URL=""`). Requires explicit `JWT_SECRET` (>=32 chars), `ML_INFERENCE_BASE_URL`, and `ML_INFERENCE_API_KEY` environment variables in Render. Note that Render Free spins down after 15 minutes of inactivity (cold starts apply) and runs single-instance inline outbox + offer rollover + DB-backed refresh tokens. [`services/api/.dockerignore`](services/api/.dockerignore) ensures local `.env` files are never baked into Docker images.
 4. **Remote ML Host (`Modal` or `GPU PC + ngrok`)**:
    - **24/7 Serverless Scale-to-Zero:** Deploy [`deploy/modal/modal_app.py`](deploy/modal/modal_app.py) (`modal deploy deploy/modal/modal_app.py`), baking all 4 models from Hugging Face Hub into a 4 GB RAM container.
    - **Workstation GPU / Quick Demo:** Run `python ml/server.py` + `ngrok http 8080` and point Render's `ML_INFERENCE_BASE_URL` to the HTTPS tunnel.
-5. **Frontend (`Vercel`)**: Root `apps/web` with [`apps/web/vercel.json`](apps/web/vercel.json) SPA rewrites and `CORS_ORIGINS` / `CORS_ORIGIN_REGEX` configured on the API.
+5. **Frontend (`Vercel`)**: Root `apps/web` with [`apps/web/vercel.json`](apps/web/vercel.json) SPA rewrites and explicit `CORS_ORIGINS` configured on the API.
 
 ---
 
@@ -326,9 +326,10 @@ Pre-seeded by [`services/api/scripts/seed.py`](services/api/scripts/seed.py) wit
 
 - **Argon2 + JWT Auth & Rate Limiting**: Password hashing via Argon2 (`passlib[argon2]`), refresh token rotation/denylist support, and login throttling.
 - **No Baked Image Secrets**: [`.gitignore`](.gitignore) and [`services/api/.dockerignore`](services/api/.dockerignore) keep `.env` files, model weights, local DB caches, and Gradle artifacts out of source control and container images.
-- **Strict Media & Size Validation**: Media uploads allowlist image/audio/video MIME types with a `15 MB` cap via short-lived presigned URLs (`900s`).
-- **Location Privacy Coarsening**: Citizen nearby alert feeds snap coordinates to an approximate ~100m grid instead of revealing exact reporter points.
+- **Strict Media & Size Validation**: Media uploads allowlist image/audio/video MIME types with a `15 MB` cap via authenticated presigned URLs (`900s`), object ownership/role authorization, and S3 `HEAD` verification.
+- **Location Privacy & Anti-Trilateration**: Citizen nearby alert feeds snap public coordinates to a ~200m grid, quantize distance labels to `0.5 km` increments, rate-limit queries, and omit coordinates/distances on `personal_safety` alerts.
 - **Operator-Only Dispatch Enforcement**: Unapproved responders (`is_approved=false`) and automated services cannot dispatch units.
+- **Remote ML Security**: [`ml/server.py`](ml/server.py) fails closed without `ML_INFERENCE_API_KEY` in non-development mode, blocks private/link-local/metadata SSRF `media_url` destinations, and enforces a 15 MB payload limit.
 
 ---
 

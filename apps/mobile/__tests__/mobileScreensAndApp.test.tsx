@@ -67,6 +67,7 @@ jest.mock("../src/services/location", () => ({
     checkPermission: jest.fn(async () => true),
     isRealGPS: jest.fn(() => true),
     getLatest: jest.fn(() => ({ lat: 23.2599, lng: 77.4126 })),
+    getLatestRealFix: jest.fn(() => ({ lat: 23.2599, lng: 77.4126 })),
   },
 }));
 
@@ -167,6 +168,7 @@ describe("Mobile UI Screens & App Integration Tests", () => {
     await render(
       <CitizenHomeScreen
         currentLocation={{ lat: 23.2599, lng: 77.4126 }}
+        isRealGPS={true}
         onReportCreated={onReportCreated}
         onNavigateToReports={onNavigateToReports}
       />

@@ -181,9 +181,9 @@ export const CitizenContactsScreen: React.FC<CitizenContactsScreenProps> = ({
 
           <View style={styles.settingCard}>
             <View style={styles.settingText}>
-              <Text style={styles.settingTitle}>Share live GPS with contacts</Text>
+              <Text style={styles.settingTitle}>Store contacts for dispatcher reference</Text>
               <Text style={styles.settingSub}>
-                Sends map coordinate pin to trusted contacts during SOS
+                Saved numbers appear on your profile; automated SMS/push alerts to contacts are not enabled.
               </Text>
             </View>
             <Switch
@@ -196,9 +196,9 @@ export const CitizenContactsScreen: React.FC<CitizenContactsScreenProps> = ({
 
           <View style={styles.settingCard}>
             <View style={styles.settingText}>
-              <Text style={styles.settingTitle}>Automated SMS dispatch</Text>
+              <Text style={styles.settingTitle}>SMS alert preference (disabled)</Text>
               <Text style={styles.settingSub}>
-                Sends instant SMS alerts when Bhopal emergency desk is dispatched
+                Automated SMS dispatch is unavailable; always call 112 directly if you need immediate voice assistance.
               </Text>
             </View>
             <Switch

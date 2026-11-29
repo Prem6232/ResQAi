@@ -235,6 +235,23 @@ async def update_campus_operating_area(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Polygon requires at least 3 points to form an area."
             )
+        if len(ring) > 500:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Polygon exceeds maximum of 500 vertices."
+            )
+        for pt in ring:
+            if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Each polygon point must be [lng, lat]."
+                )
+            lng_v, lat_v = float(pt[0]), float(pt[1])
+            if not (-180.0 <= lng_v <= 180.0 and -90.0 <= lat_v <= 90.0):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Polygon coordinates must be within valid WGS84 bounds."
+                )
         # Ensure closed ring
         if ring[0] != ring[-1]:
             ring.append(ring[0])
@@ -247,6 +264,11 @@ async def update_campus_operating_area(
         )
 
     try:
+        from shapely.geometry import shape as _shapely_shape
+
+        geom_check = _shapely_shape(geojson_to_use)
+        if getattr(geom_check, "area", 0.0) <= 0.0:
+            raise ValueError("Polygon area must be greater than zero")
         wkt_poly = geojson_to_wkt_polygon(geojson_to_use)
     except Exception as e:
         raise HTTPException(

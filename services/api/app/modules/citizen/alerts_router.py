@@ -3,6 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
 from app.core.database import get_db
+from app.core.exceptions import RateLimitExceededError
+from app.core.redis import check_rate_limit
 from app.modules.auth.dependencies import get_current_user
 from app.models.entities import User
 from app.modules.citizen.schemas import NearbyAlertResponse
@@ -25,6 +27,9 @@ async def fetch_nearby_alerts(
 ):
     """
     Return active incidents near the specified coordinates.
-    All public coordinates are automatically coarsened to a ~100m grid for privacy.
+    All public coordinates are automatically coarsened before distance calculation for privacy.
     """
+    is_limited, _ = await check_rate_limit(f"ratelimit:nearby:{current_user.id}", max_requests=60, window_seconds=60)
+    if is_limited:
+        raise RateLimitExceededError(message="Too many nearby alert requests. Please wait a minute.")
     return await get_nearby_alerts(db, lat=lat, lng=lng, radius_km=radius_km)

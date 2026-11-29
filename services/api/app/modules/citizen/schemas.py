@@ -3,11 +3,13 @@ from typing import Optional, List, Any
 from app.modules.media.schemas import MediaAssetResponse
 
 class GeoPointInput(BaseModel):
-    lat: float = Field(..., ge=-90.0, le=90.0)
-    lng: float = Field(..., ge=-180.0, le=180.0)
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
     accuracy_meters: Optional[float] = None
     accuracyMeters: Optional[float] = None
     source: Optional[str] = Field(default="gps", description="gps, manual_map, unknown")
+    location_unknown: Optional[bool] = None
+    locationUnknown: Optional[bool] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -15,11 +17,13 @@ class GeoPointInput(BaseModel):
         if isinstance(data, dict):
             if not data.get("accuracy_meters") and data.get("accuracyMeters"):
                 data["accuracy_meters"] = data["accuracyMeters"]
+            if data.get("location_unknown") is None and data.get("locationUnknown") is not None:
+                data["location_unknown"] = data["locationUnknown"]
         return data
 
 class SOSRequest(BaseModel):
-    location: GeoPointInput
-    location_label: Optional[str] = Field(default="Coordinates Broadcasted")
+    location: Optional[GeoPointInput] = None
+    location_label: Optional[str] = Field(default=None)
     locationLabel: Optional[str] = None
     note: Optional[str] = None
     idempotency_key: Optional[str] = None
@@ -38,7 +42,7 @@ class SOSRequest(BaseModel):
 class ReportCreateRequest(BaseModel):
     category: str = Field(..., description="fire_smoke, road_accident, medical, personal_safety, water_flood, hazard, other")
     text: str = Field(default="")
-    location: GeoPointInput
+    location: Optional[GeoPointInput] = None
     location_label: Optional[str] = None
     locationLabel: Optional[str] = None
     channel: Optional[str] = Field(default="form", description="sos, form, voice")
@@ -70,6 +74,20 @@ class ReportCreateRequest(BaseModel):
         if not has_text and not has_media:
             raise ValueError("Either report text or at least one attached media asset is required.")
         return self
+
+
+class ReportLocationUpdateRequest(BaseModel):
+    location: GeoPointInput
+    location_label: Optional[str] = None
+    locationLabel: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reconcile(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("location_label") and data.get("locationLabel"):
+                data["location_label"] = data["locationLabel"]
+        return data
 
 
 class TriagePreviewRequest(BaseModel):
@@ -133,6 +151,8 @@ class ReportResponse(BaseModel):
     delivery_state: str
     incidentId: Optional[str] = None
     incident_id: Optional[str] = None
+    incidentStatus: Optional[str] = None
+    incident_status: Optional[str] = None
     cancelledReason: Optional[str] = None
     cancelled_reason: Optional[str] = None
     synthetic: bool = True

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from typing import Optional
@@ -77,7 +78,7 @@ async def replay_missed_events(
         stmt = (
             select(OutboxEvent)
             .where(
-                OutboxEvent.status == "published",
+                OutboxEvent.status.in_(["published", "pending"]),
                 OutboxEvent.created_at >= since_dt
             )
             .order_by(OutboxEvent.created_at.asc())
@@ -128,16 +129,25 @@ async def websocket_endpoint(
         if since:
             await replay_missed_events(websocket, conn.channels, since)
 
-        # Message pump
+        # Message pump with idle heartbeat check to reap dead mobile/web connections
         while True:
-            data = await websocket.receive_text()
+            try:
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=25.0)
+            except asyncio.TimeoutError:
+                await websocket.send_text(json.dumps({"type": "ping"}))
+                data = await asyncio.wait_for(websocket.receive_text(), timeout=10.0)
+
             if data == "ping":
                 await websocket.send_text("pong")
+            elif data == "pong":
+                continue
             else:
                 try:
                     payload = json.loads(data)
                     if payload.get("type") == "ping":
                         await websocket.send_text(json.dumps({"type": "pong"}))
+                    elif payload.get("type") == "pong":
+                        continue
                 except Exception:
                     pass
 

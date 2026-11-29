@@ -1,5 +1,5 @@
 import type { DeliveryState, GeoPoint } from "./common";
-import type { IncidentCategory, Urgency } from "./incident";
+import type { IncidentCategory, IncidentStatus, Urgency } from "./incident";
 
 export type ReportChannel = "sos" | "form" | "voice";
 
@@ -33,6 +33,7 @@ export interface Report {
   processingState: ReportProcessingState;
   deliveryState: DeliveryState;
   incidentId?: string;
+  incidentStatus?: IncidentStatus;
   cancelledReason?: string;
   synthetic?: boolean;
 }
@@ -40,6 +41,7 @@ export interface Report {
 export interface ReportDraft {
   idempotencyKey: string;
   createdAt: string;
+  occurredAt?: string;
   category: IncidentCategory;
   urgencyHint?: Urgency;
   text: string;

@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.core.middleware import setup_middleware
-from app.ai.warmup import preload_live_models
+from app.ai.warmup import check_ai_readiness, preload_live_models
 from app.core.exceptions import (
     AppException,
     app_exception_handler,
@@ -36,7 +36,10 @@ _main_logger = logging.getLogger("sentinelgrid.main")
 
 
 async def _inline_outbox_loop(interval_s: float) -> None:
-    from app.ai.celery_tasks import async_relay_outbox_events
+    from app.ai.celery_tasks import (
+        async_check_expired_assignment_offers,
+        async_relay_outbox_events,
+    )
 
     while True:
         try:
@@ -45,11 +48,66 @@ async def _inline_outbox_loop(interval_s: float) -> None:
             raise
         except Exception as exc:
             _main_logger.warning("Inline outbox poll error: %s", exc)
+        try:
+            await async_check_expired_assignment_offers()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _main_logger.warning("Inline assignment expiry error: %s", exc)
         await asyncio.sleep(interval_s)
+
+
+async def _assert_no_demo_credentials_in_production() -> None:
+    if (settings.ENVIRONMENT or "").lower() != "production":
+        return
+    from sqlalchemy import select
+    from app.core.database import AsyncSessionLocal
+    from app.core.security import verify_password
+    from app.models.entities import User
+
+    demo_emails = (
+        "admin@campus.demo",
+        "operator@campus.demo",
+        "responder@campus.demo",
+        "citizen@campus.demo",
+        "patrol07@campus.demo",
+    )
+    async with AsyncSessionLocal() as db:
+        rows = (await db.execute(select(User).where(User.email.in_(demo_emails)))).scalars().all()
+        for u in rows:
+            if verify_password("demo1234", u.hashed_password):
+                raise RuntimeError(
+                    f"SECURITY BLOCK: Demo account '{u.email}' still has default password 'demo1234' in production."
+                )
+
+
+def _assert_secure_production_config() -> None:
+    if (settings.ENVIRONMENT or "").lower() != "production":
+        return
+    secret = (settings.JWT_SECRET or "").strip()
+    if (
+        len(secret) < 32
+        or secret.startswith("dev_jwt_secret")
+        or "supersecret" in secret.lower()
+        or "changeme" in secret.lower()
+    ):
+        raise RuntimeError(
+            "SECURITY BLOCK: JWT_SECRET must be set to a unique >=32-char secret in production."
+        )
 
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _assert_secure_production_config()
+    await _assert_no_demo_credentials_in_production()
+    readiness = check_ai_readiness()
+    if settings.AI_ADAPTER_MODE != "mock" and not readiness["ai_ready"]:
+        missing = [k for k, v in readiness["pipelines"].items() if not v["ready"]]
+        _main_logger.error(
+            "AI_ADAPTER_MODE=%s but live AI pipelines have no remote URL or local weights: %s",
+            settings.AI_ADAPTER_MODE,
+            ", ".join(missing),
+        )
     if settings.AI_PRELOAD_ON_STARTUP and settings.AI_ADAPTER_MODE != "mock":
         await asyncio.to_thread(preload_live_models)
 

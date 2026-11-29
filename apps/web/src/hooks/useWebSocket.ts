@@ -1,93 +1,37 @@
 import { useEffect, useRef, useState } from "react";
 import { apiConfig } from "@/config/api.config";
+import { getOrRefreshAccessToken } from "@/lib/authRefresh";
 import type { WsEvent } from "@/types/websocket";
 
-function parseJwtExp(token: string): number | null {
-  if (!token) return null;
-  try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const payload = JSON.parse(atob(parts[1]));
-    return typeof payload.exp === "number" ? payload.exp : null;
-  } catch {
-    return null;
-  }
-}
-
-function isTokenExpired(token: string): boolean {
-  const exp = parseJwtExp(token);
-  if (!exp) return false;
-  // Consider expired if within 30 seconds of expiry
-  return Date.now() >= (exp - 30) * 1000;
-}
-
-async function getOrRefreshToken(): Promise<string | null> {
-  const raw = localStorage.getItem("sg.tokens");
-  if (!raw) return null;
-
-  try {
-    const parsed = JSON.parse(raw);
-    const token = parsed.accessToken || "";
-    if (token && !isTokenExpired(token)) {
-      return token;
-    }
-
-    // Access token is expired, try refreshing using refreshToken
-    const refreshToken = parsed.refreshToken;
-    if (!refreshToken) {
-      return null;
-    }
-
-    const res = await fetch(`${apiConfig.baseUrl}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken, refresh_token: refreshToken }),
-    });
-
-    if (!res.ok) {
-      // Refresh token is also invalid or expired
-      localStorage.removeItem("sg.session");
-      localStorage.removeItem("sg.tokens");
-      window.dispatchEvent(new Event("sg:auth-changed"));
-      return null;
-    }
-
-    const data = await res.json();
-    const newTokens = {
-      accessToken: data.accessToken || data.access_token,
-      refreshToken: data.refreshToken || data.refresh_token,
-      expiresAt: Date.now() + (data.expires_in || 86400) * 1000,
-    };
-    localStorage.setItem("sg.tokens", JSON.stringify(newTokens));
-    const sessRaw = localStorage.getItem("sg.session");
-    if (sessRaw) {
-      const sess = JSON.parse(sessRaw);
-      sess.tokens = newTokens;
-      localStorage.setItem("sg.session", JSON.stringify(sess));
-    }
-    window.dispatchEvent(new Event("sg:auth-changed"));
-    return newTokens.accessToken;
-  } catch {
-    return null;
-  }
-}
+const MAX_SEEN_EVENT_IDS = 1000;
+const getOrRefreshToken = getOrRefreshAccessToken;
 
 export function useWebSocket(enabled: boolean) {
   const [events, setEvents] = useState<WsEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const seen = useRef(new Set<string>());
+  const hasConnectedRef = useRef(false);
+  const lastEventAtRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled) {
       setConnected(false);
+      hasConnectedRef.current = false;
+      lastEventAtRef.current = null;
+      seen.current.clear();
       return;
     }
     let ws: WebSocket | undefined;
     let attempt = 0;
     let timer: number | undefined;
+    let heartbeatTimer: number | undefined;
     let isCleanedUp = false;
 
     const detachSocket = (sock?: WebSocket) => {
+      if (heartbeatTimer) {
+        window.clearInterval(heartbeatTimer);
+        heartbeatTimer = undefined;
+      }
       if (!sock) return;
       sock.onopen = null;
       sock.onmessage = null;
@@ -110,7 +54,11 @@ export function useWebSocket(enabled: boolean) {
       if (isCleanedUp) return;
 
       detachSocket(ws);
-      const wsUrl = `${apiConfig.wsUrl}?token=${encodeURIComponent(token)}`;
+      const sinceParam =
+        hasConnectedRef.current && lastEventAtRef.current
+          ? `&since=${encodeURIComponent(lastEventAtRef.current)}`
+          : "";
+      const wsUrl = `${apiConfig.wsUrl}?token=${encodeURIComponent(token)}${sinceParam}`;
       const currentWs = new WebSocket(wsUrl);
       ws = currentWs;
 
@@ -118,14 +66,44 @@ export function useWebSocket(enabled: boolean) {
         if (isCleanedUp || ws !== currentWs) return;
         setConnected(true);
         attempt = 0;
+        hasConnectedRef.current = true;
+        if (!lastEventAtRef.current) {
+          lastEventAtRef.current = new Date().toISOString();
+        }
+        if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+        heartbeatTimer = window.setInterval(() => {
+          if (currentWs.readyState === WebSocket.OPEN) {
+            currentWs.send("ping");
+          }
+        }, 20_000);
       };
 
       currentWs.onmessage = (msg) => {
         if (isCleanedUp || ws !== currentWs) return;
+        if (msg.data === "pong") return;
         try {
-          const event = JSON.parse(msg.data) as WsEvent;
+          const parsed = JSON.parse(msg.data) as { type?: string };
+          if (parsed?.type === "ping") {
+            if (currentWs.readyState === WebSocket.OPEN) {
+              currentWs.send(JSON.stringify({ type: "pong" }));
+            }
+            return;
+          }
+          if (parsed?.type === "pong") return;
+          const event = parsed as WsEvent;
           if (event && event.id) {
+            if (event.occurredAt) {
+              const incomingMs = Date.parse(event.occurredAt);
+              const prevMs = lastEventAtRef.current ? Date.parse(lastEventAtRef.current) : 0;
+              if (!Number.isNaN(incomingMs) && (Number.isNaN(prevMs) || incomingMs > prevMs)) {
+                lastEventAtRef.current = event.occurredAt;
+              }
+            }
             if (seen.current.has(event.id)) return;
+            if (seen.current.size >= MAX_SEEN_EVENT_IDS) {
+              const oldest = seen.current.values().next().value;
+              if (oldest !== undefined) seen.current.delete(oldest);
+            }
             seen.current.add(event.id);
             setEvents((e) => [event, ...e].slice(0, 50));
           }
@@ -169,19 +147,30 @@ export function useWebSocket(enabled: boolean) {
     const handleAuthChanged = () => {
       if (timer) window.clearTimeout(timer);
       attempt = 0;
+      if (!localStorage.getItem("sg.tokens")) {
+        hasConnectedRef.current = false;
+        lastEventAtRef.current = null;
+        seen.current.clear();
+      }
       detachSocket(ws);
       ws = undefined;
       connect();
     };
 
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === "sg.tokens") {
+        handleAuthChanged();
+      }
+    };
+
     window.addEventListener("sg:auth-changed", handleAuthChanged);
-    window.addEventListener("storage", handleAuthChanged);
+    window.addEventListener("storage", handleStorage);
 
     return () => {
       isCleanedUp = true;
       if (timer) window.clearTimeout(timer);
       window.removeEventListener("sg:auth-changed", handleAuthChanged);
-      window.removeEventListener("storage", handleAuthChanged);
+      window.removeEventListener("storage", handleStorage);
       detachSocket(ws);
       ws = undefined;
     };

@@ -53,9 +53,13 @@ async def login(
     Authenticate user credentials, check rate limits (max 5/min), and issue tokens.
     Failed logins are permanently logged in the audit trail.
     """
+    xff = request.headers.get("x-forwarded-for", "")
+    xff_parts = [p.strip() for p in xff.split(",") if p.strip()]
+    # Use the rightmost forwarded hop added by the trusted edge proxy rather than spoofable left-most values.
     client_ip = (
-        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-        or (request.client.host if request.client else "127.0.0.1")
+        xff_parts[-1]
+        if xff_parts
+        else (request.client.host if request.client else "127.0.0.1")
     )
     return await login_user(db, payload, client_ip)
 
@@ -82,13 +86,14 @@ async def refresh(
     summary="Revoke current access token"
 )
 async def logout(
-    token: str = Depends(oauth2_scheme)
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_db),
 ):
     """
-    Blacklist the caller's JWT access token in Redis until its expiration.
+    Blacklist the caller's JWT access token until its expiration.
     Subsequent requests with this token will be rejected with HTTP 401.
     """
-    return await logout_user(token)
+    return await logout_user(token, db=db)
 
 @router.get(
     "/me",

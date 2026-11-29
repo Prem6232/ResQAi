@@ -17,8 +17,12 @@ from app.common.spatial import (
     extract_lat_lng,
     normalize_legacy_coords_to_bhopal,
 )
-from app.routing.engine import calculate_route
-from app.modules.realtime.publisher import broadcast_outbox_event
+from app.routing.engine import calculate_route, calculate_route_async
+from app.modules.realtime.publisher import (
+    attach_reporter_targets,
+    broadcast_outbox_event,
+    build_public_alert_payload,
+)
 from app.models.entities import (
     Incident,
     IncidentReport,
@@ -79,6 +83,10 @@ def build_incident_response(incident: Incident) -> IncidentResponse:
     created_iso = incident.created_at.replace(tzinfo=timezone.utc).isoformat() if incident.created_at else datetime.now(timezone.utc).isoformat()
     updated_iso = incident.updated_at.replace(tzinfo=timezone.utc).isoformat() if incident.updated_at else created_iso
 
+    loc_unknown = (
+        (abs(lat) < 1e-6 and abs(lng) < 1e-6)
+        or (incident.location_label or "").startswith("LOCATION UNKNOWN")
+    )
     return IncidentResponse(
         id=str(incident.id),
         publicCode=incident.public_code,
@@ -87,7 +95,7 @@ def build_incident_response(incident: Incident) -> IncidentResponse:
         urgency=incident.urgency,
         status=incident.status,
         title=incident.title,
-        location={"lat": lat, "lng": lng, "source": "manual_map"},
+        location={"lat": lat, "lng": lng, "source": "unknown" if loc_unknown else "manual_map", "locationUnknown": loc_unknown},
         locationLabel=incident.location_label or "Campus Incident Location",
         location_label=incident.location_label or "Campus Incident Location",
         reportIds=report_ids,
@@ -178,16 +186,10 @@ def build_incident_detail_response(incident: Incident) -> IncidentDetailResponse
                 "distanceKm": asg.distance_km,
             })
 
-    has_image_attachment = any(
-        getattr(m, "file_type", None) == "image"
-        for l in incident.report_links
-        if l.report and l.report.media_assets
-        for m in l.report.media_assets
-    )
     corroborating_visual = (
         vision_assessment.get("finding") == "possible_fire_smoke_evidence"
         if vision_assessment is not None
-        else has_image_attachment
+        else False
     )
 
     evidence_data = {
@@ -229,17 +231,92 @@ def build_incident_detail_response(incident: Incident) -> IncidentDetailResponse
 
 # --- 150m Spatial Auto-Clustering ---
 
+_URGENCY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+_TERMINAL_INCIDENT_STATUSES = {"resolved", "closed", "cancelled", "duplicate"}
+_ACTIVE_ASG_STATUSES = {"offered", "accepted", "en_route", "arrived", "on_scene"}
+
+
+async def _reconcile_assignments_for_incident_transition(
+    db: AsyncSession,
+    incident: Incident,
+    to_status: str,
+    actor_id: Optional[uuid.UUID],
+    note_text: str,
+    now: datetime,
+) -> List[Any]:
+    """Cancel or complete active assignments when an incident enters a terminal status."""
+    if to_status not in _TERMINAL_INCIDENT_STATUSES:
+        return []
+
+    from sqlalchemy.orm import attributes
+    from app.modules.responder.service import _has_other_active_assignments
+
+    try:
+        loaded_asgs = attributes.instance_state(incident).dict.get("assignments")
+    except Exception:
+        loaded_asgs = getattr(incident, "assignments", None)
+    if not loaded_asgs:
+        return []
+
+    outbox_events: List[Any] = []
+    target_asg_status = "completed" if to_status in {"resolved", "closed"} else "cancelled"
+
+    for asg in loaded_asgs:
+        if getattr(asg, "status", None) not in _ACTIVE_ASG_STATUSES:
+            continue
+        prev_asg_status = asg.status
+        asg.status = target_asg_status
+        if target_asg_status == "completed":
+            asg.completed_at = now
+        db.add(
+            AssignmentEvent(
+                assignment_id=asg.id,
+                from_status=prev_asg_status,
+                to_status=target_asg_status,
+                triggered_by_user_id=actor_id,
+                reason=note_text,
+                note=f"Incident transitioned to {to_status}: {note_text}",
+            )
+        )
+        responder = getattr(asg, "responder", None)
+        if responder and responder.availability_status == "busy" and not _has_other_active_assignments(responder, asg.id):
+            responder.availability_status = "available" if getattr(responder, "is_on_duty", True) else "off_duty"
+
+        outbox_events.append(
+            await create_outbox_event(
+                session=db,
+                aggregate_type="Assignment",
+                aggregate_id=asg.id,
+                event_type="assignment.updated",
+                payload=attach_reporter_targets(
+                    {
+                        "assignment_id": str(asg.id),
+                        "incident_id": str(incident.id),
+                        "incident_status": to_status,
+                        "responder_id": str(asg.responder_id),
+                        "from_status": prev_asg_status,
+                        "to_status": target_asg_status,
+                        "reason": note_text,
+                    },
+                    incident,
+                ),
+            )
+        )
+    return outbox_events
+
+
 async def cluster_report_to_incident(
     db: AsyncSession,
     report: Report,
     radius_meters: float = 150.0,
-    window_minutes: int = 30
+    window_minutes: int = 10,
+    location_source: str = "gps",
 ) -> Incident:
     """
-    Search active incidents within radius (default 150m) and time window (30 mins).
-    Attaches report to existing incident or creates a new Incident with publicCode.
+    Search pre-dispatch active incidents within radius (150m) and 10-min window,
+    requiring compatible category, picking the nearest candidate under row lock,
+    escalating urgency, and flushing without committing so caller commits atomically.
     """
-    # Check if report is already attached
     link_check = await db.scalar(select(IncidentReport.incident_id).where(IncidentReport.report_id == report.id))
     if link_check:
         inc = await db.get(Incident, link_check)
@@ -247,58 +324,69 @@ async def cluster_report_to_incident(
             return inc
 
     r_lat, r_lng = extract_lat_lng(report.location)
-
-    cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
-
-    stmt = (
-        select(Incident)
-        .options(selectinload(Incident.report_links))
-        .where(
-            Incident.status.notin_(["resolved", "closed", "cancelled", "duplicate"]),
-            Incident.created_at >= cutoff_time
-        )
+    loc_unknown = (
+        location_source == "unknown"
+        or (report.location_label or "").startswith("LOCATION UNKNOWN")
+        or (abs(r_lat) < 1e-6 and abs(r_lng) < 1e-6)
     )
-    res = await db.execute(stmt)
-    active_incidents = res.scalars().all()
 
     matched_incident = None
-    for candidate in active_incidents:
-        cand_lat, cand_lng = extract_lat_lng(candidate.location)
+    best_dist = float("inf")
+    is_critical_or_sos = (
+        report.channel == "sos"
+        or report.category == "personal_safety"
+        or report.urgency == "critical"
+    )
+    if not loc_unknown and report.category != "personal_safety":
+        cutoff_time = datetime.utcnow() - timedelta(minutes=window_minutes)
+        stmt = (
+            select(Incident)
+            .options(selectinload(Incident.report_links))
+            .where(
+                Incident.status.in_(["reported", "under_review", "confirmed"]),
+                Incident.category == report.category,
+                Incident.created_at >= cutoff_time,
+            )
+            .with_for_update()
+        )
+        res = await db.execute(stmt)
+        active_incidents = res.scalars().all()
 
-        dist_meters = haversine_distance_meters(r_lat, r_lng, cand_lat, cand_lng)
-        if dist_meters <= radius_meters:
-            matched_incident = candidate
-            break
+        for candidate in active_incidents:
+            if candidate.category != report.category:
+                continue
+            cand_lat, cand_lng = extract_lat_lng(candidate.location)
+            if (candidate.location_label or "").startswith("LOCATION UNKNOWN") or (abs(cand_lat) < 1e-6 and abs(cand_lng) < 1e-6):
+                continue
+            if is_critical_or_sos and candidate.urgency != "critical":
+                continue
+            dist_meters = haversine_distance_meters(r_lat, r_lng, cand_lat, cand_lng)
+            if dist_meters <= radius_meters and dist_meters < best_dist:
+                best_dist = dist_meters
+                matched_incident = candidate
 
     if matched_incident:
-        # Link to existing clustered incident
         link = IncidentReport(
             incident_id=matched_incident.id,
             report_id=report.id,
-            link_reason=f"Spatial auto-clustering (within {radius_meters}m)"
+            link_reason=f"Spatial auto-clustering ({int(best_dist)}m, same category)",
         )
         db.add(link)
+        if _URGENCY_RANK.get(report.urgency, 0) > _URGENCY_RANK.get(matched_incident.urgency, 0):
+            matched_incident.urgency = report.urgency
         matched_incident.updated_at = datetime.utcnow()
-        await db.commit()
-        load_stmt = (
-            select(Incident)
-            .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
-            .where(Incident.id == matched_incident.id)
-        )
-        return (await db.execute(load_stmt)).scalar_one()
+        await db.flush()
+        return matched_incident
 
-    # Create new Incident with generated publicCode
-    if report.channel == "sos":
-        code = f"SOS-{random.randint(10, 99)}"
-    else:
-        code = str(random.randint(100, 999))
+    # Generate collision-resistant publicCode
+    prefix = "SOS" if report.channel == "sos" else "INC"
+    code = f"{prefix}-{uuid.uuid4().hex[:6].upper()}"
 
-    # Guarantee unique public_code across high-volume ingestion
-    check_code = await db.scalar(select(Incident.id).where(Incident.public_code == code))
-    if check_code:
-        code = f"{code}-{uuid.uuid4().hex[:6].upper()}"
-
-    title = f"Incident {code} · {report.category.replace('_', ' ').title()}"
+    title = (
+        f"Incident {code} · LOCATION UNKNOWN — Call Citizen"
+        if loc_unknown
+        else f"Incident {code} · {report.category.replace('_', ' ').title()}"
+    )
     new_incident = Incident(
         public_code=code,
         title=title,
@@ -307,13 +395,20 @@ async def cluster_report_to_incident(
         status="reported",
         evidence_label="unverified",
         location=report.location,
-        location_label=report.location_label or "Campus Area",
-        operator_notes=None,
+        location_label=(
+            "LOCATION UNKNOWN — Call Citizen"
+            if loc_unknown
+            else (report.location_label or "Campus Area")
+        ),
+        operator_notes=(
+            "Report received without GPS coordinates. Call citizen immediately to verify location."
+            if loc_unknown
+            else None
+        ),
     )
     db.add(new_incident)
     await db.flush()
 
-    # Link report to new incident
     link = IncidentReport(
         incident_id=new_incident.id,
         report_id=report.id,
@@ -321,7 +416,6 @@ async def cluster_report_to_incident(
     )
     db.add(link)
 
-    # Initial status event
     event = IncidentStatusEvent(
         incident_id=new_incident.id,
         from_status=None,
@@ -330,15 +424,8 @@ async def cluster_report_to_incident(
         note="Incident initiated via report ingestion"
     )
     db.add(event)
-    await db.commit()
-
-    # Re-query
-    load_stmt = (
-        select(Incident)
-        .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
-        .where(Incident.id == new_incident.id)
-    )
-    return (await db.execute(load_stmt)).scalar_one()
+    await db.flush()
+    return new_incident
 
 # --- State Machine Enforcement ---
 
@@ -361,7 +448,11 @@ async def advance_incident_state(
 
     stmt = (
         select(Incident)
-        .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
+        .options(
+            selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Incident.assignments).selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
+            selectinload(Incident.status_events),
+        )
         .where(Incident.id == inc_uuid)
     )
     res = await db.execute(stmt)
@@ -378,12 +469,13 @@ async def advance_incident_state(
             status_code=400,
         )
 
+    now = datetime.utcnow()
     from_status = incident.status
     incident.status = to_status
-    incident.updated_at = datetime.utcnow()
+    incident.updated_at = now
 
     if to_status == "resolved":
-        incident.resolved_at = datetime.utcnow()
+        incident.resolved_at = now
     elif to_status == "confirmed":
         incident.evidence_label = "confirmed_by_operator"
 
@@ -409,21 +501,47 @@ async def advance_incident_state(
     )
     db.add(audit)
 
-    # Transactional outbox event
-    await create_outbox_event(
+    # Reconcile active assignments and responder availability when incident reaches terminal state
+    outbox_batch = await _reconcile_assignments_for_incident_transition(
+        db=db,
+        incident=incident,
+        to_status=to_status,
+        actor_id=user.id,
+        note_text=note_text,
+        now=now,
+    )
+
+    # Transactional outbox events (operators + linked reporters + active responders + public alert status)
+    inc_ev = await create_outbox_event(
         session=db,
         aggregate_type="Incident",
         aggregate_id=incident.id,
         event_type="incident.updated",
-        payload={
-            "incident_id": str(incident.id),
-            "public_code": incident.public_code,
-            "from_status": from_status,
-            "to_status": to_status,
-            "reason": note_text,
-        }
+        payload=attach_reporter_targets(
+            {
+                "incident_id": str(incident.id),
+                "public_code": incident.public_code,
+                "from_status": from_status,
+                "to_status": to_status,
+                "reason": note_text,
+            },
+            incident,
+        ),
     )
+    alert_ev = await create_outbox_event(
+        session=db,
+        aggregate_type="Incident",
+        aggregate_id=incident.id,
+        event_type="alert.broadcast",
+        payload=build_public_alert_payload(incident),
+    )
+    outbox_batch.extend([inc_ev, alert_ev])
     await db.commit()
+    for ev in outbox_batch:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
     refetch = (
         select(Incident)
         .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
@@ -451,7 +569,11 @@ async def merge_reports_action(
 
     stmt = (
         select(Incident)
-        .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
+        .options(
+            selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Incident.assignments),
+            selectinload(Incident.status_events),
+        )
         .where(Incident.id == target_uuid)
     )
     res = await db.execute(stmt)
@@ -459,29 +581,43 @@ async def merge_reports_action(
 
     if not target_incident:
         raise NotFoundError("Target incident not found")
+    if target_incident.status in _TERMINAL_INCIDENT_STATUSES:
+        raise AppException(
+            409,
+            "INCIDENT_TERMINAL",
+            f"Cannot merge reports into terminal incident '{target_incident.public_code}' ({target_incident.status})",
+        )
 
+    now = datetime.utcnow()
     linked_count = 0
+    invalid_ids: List[str] = []
+    source_incident_ids: set[uuid.UUID] = set()
     for rep_id_str in report_ids:
         try:
             rep_uuid = uuid.UUID(rep_id_str)
         except ValueError:
+            invalid_ids.append(rep_id_str)
             continue
 
         # Check if report exists
         rep_check = await db.get(Report, rep_uuid)
         if not rep_check:
+            invalid_ids.append(rep_id_str)
             continue
 
         # Remove previous links to other incidents
         del_stmt = select(IncidentReport).where(IncidentReport.report_id == rep_uuid)
         existing_links = (await db.execute(del_stmt)).scalars().all()
         for link in existing_links:
+            if link.incident_id != target_incident.id:
+                source_incident_ids.add(link.incident_id)
             await db.delete(link)
 
         # Create link to target incident
         new_link = IncidentReport(
             incident=target_incident,
             incident_id=target_incident.id,
+            report=rep_check,
             report_id=rep_uuid,
             linked_by_user_id=user.id,
             link_reason=f"Merged by {user.email}: {reason}",
@@ -489,9 +625,77 @@ async def merge_reports_action(
         db.add(new_link)
         if new_link not in target_incident.report_links:
             target_incident.report_links.append(new_link)
+        if _URGENCY_RANK.get(rep_check.urgency, 0) > _URGENCY_RANK.get(target_incident.urgency, 0):
+            target_incident.urgency = rep_check.urgency
         linked_count += 1
 
-    target_incident.updated_at = datetime.utcnow()
+    if invalid_ids:
+        raise AppException(
+            400,
+            "INVALID_REPORT_IDS",
+            f"Invalid or nonexistent report ID(s): {', '.join(invalid_ids)}",
+        )
+
+    target_incident.updated_at = now
+    outbox_batch: List[Any] = []
+
+    # Auto-close emptied source incidents as 'duplicate' so no ghost dispatch remains
+    if source_incident_ids:
+        await db.flush()
+        src_stmt = (
+            select(Incident)
+            .options(
+                selectinload(Incident.report_links),
+                selectinload(Incident.assignments).selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
+            )
+            .where(Incident.id.in_(list(source_incident_ids)))
+        )
+        src_incidents = (await db.execute(src_stmt)).scalars().all()
+        for src_inc in src_incidents:
+            remaining = [l for l in (src_inc.report_links or []) if l.incident_id == src_inc.id]
+            if not remaining and src_inc.status not in _TERMINAL_INCIDENT_STATUSES:
+                prev_src_status = src_inc.status
+                src_inc.status = "duplicate"
+                src_inc.updated_at = now
+                merge_note = f"All reports merged into {target_incident.public_code}: {reason}"
+                db.add(
+                    IncidentStatusEvent(
+                        incident_id=src_inc.id,
+                        from_status=prev_src_status,
+                        to_status="duplicate",
+                        actor_id=user.id,
+                        actor_role=user.role,
+                        note=merge_note,
+                    )
+                )
+                outbox_batch.extend(
+                    await _reconcile_assignments_for_incident_transition(
+                        db=db,
+                        incident=src_inc,
+                        to_status="duplicate",
+                        actor_id=user.id,
+                        note_text=merge_note,
+                        now=now,
+                    )
+                )
+                outbox_batch.append(
+                    await create_outbox_event(
+                        session=db,
+                        aggregate_type="Incident",
+                        aggregate_id=src_inc.id,
+                        event_type="incident.updated",
+                        payload=attach_reporter_targets(
+                            {
+                                "incident_id": str(src_inc.id),
+                                "public_code": src_inc.public_code,
+                                "from_status": prev_src_status,
+                                "to_status": "duplicate",
+                                "reason": merge_note,
+                            },
+                            src_inc,
+                        ),
+                    )
+                )
 
     # Immutable audit trail
     audit = AuditLog(
@@ -504,18 +708,34 @@ async def merge_reports_action(
     )
     db.add(audit)
 
-    await create_outbox_event(
+    merge_ev = await create_outbox_event(
         session=db,
         aggregate_type="Incident",
         aggregate_id=target_incident.id,
         event_type="incident.merged",
-        payload={
-            "incident_id": str(target_incident.id),
-            "merged_reports_count": linked_count,
-            "reason": reason,
-        }
+        payload=attach_reporter_targets(
+            {
+                "incident_id": str(target_incident.id),
+                "merged_reports_count": linked_count,
+                "reason": reason,
+            },
+            target_incident,
+        ),
     )
+    alert_ev = await create_outbox_event(
+        session=db,
+        aggregate_type="Incident",
+        aggregate_id=target_incident.id,
+        event_type="alert.broadcast",
+        payload=build_public_alert_payload(target_incident),
+    )
+    outbox_batch.extend([merge_ev, alert_ev])
     await db.commit()
+    for ev in outbox_batch:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
     return target_incident
 
 async def split_report_action(
@@ -541,15 +761,13 @@ async def split_report_action(
     # Remove old incident link
     del_stmt = select(IncidentReport).where(IncidentReport.report_id == rep_uuid)
     old_links = (await db.execute(del_stmt)).scalars().all()
+    old_inc_uuids = {link.incident_id for link in old_links if link.incident_id}
     old_inc_id = str(old_links[0].incident_id) if old_links else None
     for link in old_links:
         await db.delete(link)
 
-    # Create new Incident
-    code = f"SPL-{random.randint(10, 99)}"
-    check_code = await db.scalar(select(Incident.id).where(Incident.public_code == code))
-    if check_code:
-        code = f"SPL-{uuid.uuid4().hex[:4].upper()}"
+    # Create new Incident (collision-free code)
+    code = f"SPL-{uuid.uuid4().hex[:6].upper()}"
 
     title = f"Incident {code} · {report.category.replace('_', ' ').title()}"
     new_inc = Incident(
@@ -596,19 +814,94 @@ async def split_report_action(
     )
     db.add(audit)
 
-    await create_outbox_event(
+    split_payload: Dict[str, Any] = {
+        "incident_id": str(new_inc.id),
+        "old_incident_id": old_inc_id,
+        "new_incident_id": str(new_inc.id),
+        "report_id": str(report.id),
+        "reason": reason,
+    }
+    if report.reporter_id:
+        split_payload["reporter_id"] = str(report.reporter_id)
+
+    split_ev = await create_outbox_event(
         session=db,
         aggregate_type="Incident",
         aggregate_id=new_inc.id,
         event_type="incident.split",
-        payload={
-            "old_incident_id": old_inc_id,
-            "new_incident_id": str(new_inc.id),
-            "report_id": str(report.id),
-            "reason": reason,
-        }
+        payload=split_payload,
     )
+    alert_ev = await create_outbox_event(
+        session=db,
+        aggregate_type="Incident",
+        aggregate_id=new_inc.id,
+        event_type="alert.broadcast",
+        payload=build_public_alert_payload(new_inc),
+    )
+    outbox_batch: List[Any] = [split_ev, alert_ev]
+    if old_inc_uuids:
+        await db.flush()
+        now = datetime.utcnow()
+        src_stmt = (
+            select(Incident)
+            .options(
+                selectinload(Incident.report_links),
+                selectinload(Incident.assignments).selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
+            )
+            .where(Incident.id.in_(list(old_inc_uuids)))
+        )
+        old_incidents = (await db.execute(src_stmt)).scalars().all()
+        for old_inc in old_incidents:
+            if not old_inc.report_links and old_inc.status not in _TERMINAL_INCIDENT_STATUSES:
+                prev_old = old_inc.status
+                old_inc.status = "closed"
+                old_inc.updated_at = now
+                split_note = f"Last report split into incident {new_inc.public_code}: {reason}"
+                db.add(
+                    IncidentStatusEvent(
+                        incident_id=old_inc.id,
+                        from_status=prev_old,
+                        to_status="closed",
+                        actor_id=user.id,
+                        actor_role=user.role,
+                        note=split_note,
+                    )
+                )
+                outbox_batch.extend(
+                    await _reconcile_assignments_for_incident_transition(
+                        db=db,
+                        incident=old_inc,
+                        to_status="closed",
+                        actor_id=user.id,
+                        note_text=split_note,
+                        now=now,
+                    )
+                )
+                outbox_batch.append(
+                    await create_outbox_event(
+                        session=db,
+                        aggregate_type="Incident",
+                        aggregate_id=old_inc.id,
+                        event_type="incident.updated",
+                        payload=attach_reporter_targets(
+                            {
+                                "incident_id": str(old_inc.id),
+                                "public_code": old_inc.public_code,
+                                "from_status": prev_old,
+                                "to_status": "closed",
+                                "reason": split_note,
+                            },
+                            old_inc,
+                        ),
+                    )
+                )
+
     await db.commit()
+    for ev in outbox_batch:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
 
     refetch = (
         select(Incident)
@@ -633,7 +926,11 @@ async def override_ai_assessment_action(
 
     stmt = (
         select(Incident)
-        .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
+        .options(
+            selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Incident.assignments).selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
+            selectinload(Incident.status_events),
+        )
         .where(Incident.id == inc_uuid)
     )
     incident = (await db.execute(stmt)).scalar_one_or_none()
@@ -666,7 +963,40 @@ async def override_ai_assessment_action(
         },
     )
     db.add(audit)
+    inc_ev = await create_outbox_event(
+        session=db,
+        aggregate_type="Incident",
+        aggregate_id=incident.id,
+        event_type="incident.updated",
+        payload=attach_reporter_targets(
+            {
+                "incident_id": str(incident.id),
+                "public_code": incident.public_code,
+                "category": incident.category,
+                "urgency": incident.urgency,
+                "reason": reason,
+            },
+            incident,
+        ),
+    )
+    public_type = (
+        "incident.critical_alert"
+        if incident.urgency == "critical" and old_urg != "critical"
+        else "alert.broadcast"
+    )
+    alert_ev = await create_outbox_event(
+        session=db,
+        aggregate_type="Incident",
+        aggregate_id=incident.id,
+        event_type=public_type,
+        payload=build_public_alert_payload(incident),
+    )
     await db.commit()
+    for ev in (inc_ev, alert_ev):
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
     refetch = (
         select(Incident)
         .options(selectinload(Incident.report_links), selectinload(Incident.status_events))
@@ -854,7 +1184,8 @@ async def get_dispatch_recommendations(
     incident_id: str
 ) -> List[Any]:
     """
-    Rank available approved responders by matching capabilities and distance to incident.
+    Rank on-duty approved responders primarily by ETA/distance, treating
+    availability as a hard filter and excluding/flagging units without GPS.
     """
     from app.modules.responder.schemas import DispatchRecommendation
 
@@ -869,7 +1200,11 @@ async def get_dispatch_recommendations(
         raise NotFoundError(f"Incident '{incident_id}' not found")
 
     raw_inc_lat, raw_inc_lng = extract_lat_lng(incident.location)
-    inc_lat, inc_lng = normalize_legacy_coords_to_bhopal(raw_inc_lat, raw_inc_lng)
+    inc_unknown = (
+        (abs(raw_inc_lat) < 1e-6 and abs(raw_inc_lng) < 1e-6)
+        or (incident.location_label or "").startswith("LOCATION UNKNOWN")
+    )
+    inc_lat, inc_lng = (raw_inc_lat, raw_inc_lng) if inc_unknown else normalize_legacy_coords_to_bhopal(raw_inc_lat, raw_inc_lng)
 
     CATEGORY_CAPABILITIES = {
         "fire_smoke": ["firefighting", "rescue", "hazard"],
@@ -882,7 +1217,7 @@ async def get_dispatch_recommendations(
 
     resp_stmt = (
         select(ResponderProfile)
-        .options(selectinload(ResponderProfile.user))
+        .options(selectinload(ResponderProfile.user), selectinload(ResponderProfile.assignments))
         .where(
             ResponderProfile.is_approved == True,
             ResponderProfile.is_on_duty == True,
@@ -890,27 +1225,93 @@ async def get_dispatch_recommendations(
     )
     profiles = (await db.execute(resp_stmt)).scalars().all()
 
+    now = datetime.utcnow()
+    stale_threshold_seconds = 300
     recommendations: List[DispatchRecommendation] = []
     for p in profiles:
-        if p.last_known_location:
-            raw_p_lat, raw_p_lng = extract_lat_lng(p.last_known_location)
-            p_lat, p_lng = normalize_legacy_coords_to_bhopal(raw_p_lat, raw_p_lng)
-        else:
-            p_lat, p_lng = (inc_lat, inc_lng)
-        dist_km, eta_min = calculate_route(p_lat, p_lng, inc_lat, inc_lng)
-
         unit_caps = set(p.capabilities or [])
         matched = unit_caps.intersection(preferred_caps)
+        from sqlalchemy.orm import attributes
 
-        score = max(0.5, 1.0 - (dist_km / 5.0))
+        try:
+            loaded_asgs = attributes.instance_state(p).dict.get("assignments")
+        except Exception:
+            loaded_asgs = getattr(p, "assignments", None)
+        has_active_asg = bool(
+            loaded_asgs
+            and any(
+                getattr(a, "status", None) in {"offered", "accepted", "en_route", "arrived", "on_scene"}
+                for a in loaded_asgs
+            )
+        )
+        is_busy = p.availability_status != "available" or has_active_asg
+        effective_avail = "busy" if is_busy else "available"
+
+        if p.last_known_location is None or inc_unknown:
+            loc_unknown = p.last_known_location is None
+            match_reason = (
+                "Location unknown — no live GPS fix"
+                if loc_unknown
+                else "Incident location unknown — call citizen"
+            )
+            if matched:
+                match_reason += f" · Skills: {', '.join(sorted(matched))}"
+            if is_busy:
+                match_reason += " (Currently on mission)"
+            recommendations.append(
+                DispatchRecommendation(
+                    responderId=str(p.id),
+                    unitCode=p.unit_code,
+                    displayName=p.display_name or (p.user.full_name if p.user else p.unit_code),
+                    responderType=p.responder_type,
+                    capabilities=p.capabilities or [],
+                    distanceKm=None,
+                    etaMinutes=None,
+                    score=-1.0 if not is_busy else -3.0,
+                    matchReason=match_reason,
+                    availabilityStatus=effective_avail,
+                    locationUnknown=loc_unknown,
+                    locationStale=False,
+                    lastSeenLabel="No GPS fix" if loc_unknown else None,
+                    routeSource="unknown",
+                )
+            )
+            continue
+
+        raw_p_lat, raw_p_lng = extract_lat_lng(p.last_known_location)
+        p_lat, p_lng = normalize_legacy_coords_to_bhopal(raw_p_lat, raw_p_lng)
+        dist_km, eta_min, route_source = await calculate_route_async(
+            p_lat, p_lng, inc_lat, inc_lng, profile="driving"
+        )
+
+        # Check GPS staleness if last_ping_at is recorded
+        loc_stale = False
+        last_seen_label = None
+        if getattr(p, "last_ping_at", None):
+            ping_dt = p.last_ping_at.replace(tzinfo=None) if p.last_ping_at.tzinfo else p.last_ping_at
+            age_s = max(0.0, (now - ping_dt).total_seconds())
+            if age_s > stale_threshold_seconds:
+                loc_stale = True
+                mins = int(age_s // 60)
+                last_seen_label = f"Last seen {mins}m ago"
+
+        # Primary score strictly decays with ETA/distance; bounded skill bonus cannot override far distance
+        eta_score = 1.0 / (1.0 + (eta_min / 6.0))
+        dist_score = max(0.0, 1.0 - (dist_km / 25.0))
+        score = 0.70 * eta_score + 0.30 * dist_score
         if matched:
-            score += 0.25 * len(matched)
-            match_reason = f"Equipped for {incident.category.replace('_', ' ')}: {', '.join(matched)}"
+            score += 0.06 * min(2, len(matched))
+            match_reason = f"Equipped for {incident.category.replace('_', ' ')}: {', '.join(sorted(matched))}"
         else:
             match_reason = "Nearby active unit"
 
-        if p.availability_status == "busy":
-            score -= 0.3
+        if loc_stale and last_seen_label:
+            score -= 0.15
+            match_reason += f" · {last_seen_label}"
+        if route_source == "estimated_straight_line":
+            match_reason += " · estimated (straight-line)"
+        if is_busy:
+            score -= 2.0
             match_reason += " (Currently on mission)"
 
         recommendations.append(
@@ -922,12 +1323,24 @@ async def get_dispatch_recommendations(
                 capabilities=p.capabilities or [],
                 distanceKm=dist_km,
                 etaMinutes=eta_min,
-                score=round(score, 2),
+                score=round(score, 3),
                 matchReason=match_reason,
+                availabilityStatus=effective_avail,
+                locationUnknown=False,
+                locationStale=loc_stale,
+                lastSeenLabel=last_seen_label,
+                routeSource=route_source,
             )
         )
 
-    recommendations.sort(key=lambda r: (-r.score, r.etaMinutes))
+    recommendations.sort(
+        key=lambda r: (
+            1 if r.availabilityStatus != "available" else 0,
+            1 if r.locationUnknown else 0,
+            -r.score,
+            r.etaMinutes if r.etaMinutes is not None else 999999,
+        )
+    )
     return recommendations
 
 async def dispatch_responder_offer(
@@ -946,9 +1359,23 @@ async def dispatch_responder_offer(
 
     try:
         inc_uuid = uuid.UUID(incident_id)
-        inc_stmt = select(Incident).options(selectinload(Incident.assignments)).where(Incident.id == inc_uuid)
+        inc_stmt = (
+            select(Incident)
+            .options(
+                selectinload(Incident.assignments),
+                selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            )
+            .where(Incident.id == inc_uuid)
+        )
     except ValueError:
-        inc_stmt = select(Incident).options(selectinload(Incident.assignments)).where(Incident.public_code == incident_id)
+        inc_stmt = (
+            select(Incident)
+            .options(
+                selectinload(Incident.assignments),
+                selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            )
+            .where(Incident.public_code == incident_id)
+        )
 
     incident = (await db.execute(inc_stmt)).scalar_one_or_none()
     if not incident:
@@ -956,9 +1383,17 @@ async def dispatch_responder_offer(
 
     try:
         resp_uuid = uuid.UUID(responder_id)
-        resp_stmt = select(ResponderProfile).where(ResponderProfile.id == resp_uuid)
+        resp_stmt = (
+            select(ResponderProfile)
+            .options(selectinload(ResponderProfile.assignments))
+            .where(ResponderProfile.id == resp_uuid)
+        )
     except ValueError:
-        resp_stmt = select(ResponderProfile).where(ResponderProfile.unit_code == responder_id)
+        resp_stmt = (
+            select(ResponderProfile)
+            .options(selectinload(ResponderProfile.assignments))
+            .where(ResponderProfile.unit_code == responder_id)
+        )
 
     responder = (await db.execute(resp_stmt)).scalar_one_or_none()
     if not responder:
@@ -967,14 +1402,55 @@ async def dispatch_responder_offer(
     if not responder.is_approved:
         raise AppException(400, "RESPONDER_NOT_APPROVED", f"Unit {responder.unit_code} has not been approved by an administrator")
 
+    active_asg_statuses = {"offered", "accepted", "en_route", "arrived", "on_scene"}
+    if incident.status in {"resolved", "closed", "cancelled", "duplicate"}:
+        raise AppException(
+            409,
+            "INCIDENT_TERMINAL",
+            f"Cannot dispatch responder to incident in terminal status '{incident.status}'",
+        )
+
+    from sqlalchemy.orm import attributes
+
+    try:
+        loaded_inc_asgs = attributes.instance_state(incident).dict.get("assignments")
+    except Exception:
+        loaded_inc_asgs = getattr(incident, "assignments", None)
+    if loaded_inc_asgs and any(getattr(a, "status", None) in active_asg_statuses for a in loaded_inc_asgs):
+        raise AppException(
+            409,
+            "INCIDENT_ALREADY_ASSIGNED",
+            f"Incident '{incident.public_code}' already has an active dispatch offer or mission",
+        )
+
+    try:
+        loaded_resp_asgs = attributes.instance_state(responder).dict.get("assignments")
+    except Exception:
+        loaded_resp_asgs = getattr(responder, "assignments", None)
+    has_active_resp_asg = bool(
+        loaded_resp_asgs and any(getattr(a, "status", None) in active_asg_statuses for a in loaded_resp_asgs)
+    )
+    if not getattr(responder, "is_on_duty", True) or responder.availability_status != "available" or has_active_resp_asg:
+        raise AppException(
+            409,
+            "RESPONDER_NOT_AVAILABLE",
+            f"Unit {responder.unit_code} is not currently available for dispatch",
+        )
+
     raw_inc_lat, raw_inc_lng = extract_lat_lng(incident.location)
-    inc_lat, inc_lng = normalize_legacy_coords_to_bhopal(raw_inc_lat, raw_inc_lng)
-    if responder.last_known_location:
+    inc_unknown = (
+        (abs(raw_inc_lat) < 1e-6 and abs(raw_inc_lng) < 1e-6)
+        or (incident.location_label or "").startswith("LOCATION UNKNOWN")
+    )
+    if responder.last_known_location and not inc_unknown:
+        inc_lat, inc_lng = normalize_legacy_coords_to_bhopal(raw_inc_lat, raw_inc_lng)
         raw_p_lat, raw_p_lng = extract_lat_lng(responder.last_known_location)
         p_lat, p_lng = normalize_legacy_coords_to_bhopal(raw_p_lat, raw_p_lng)
+        dist_km, eta_min, _route_src = await calculate_route_async(
+            p_lat, p_lng, inc_lat, inc_lng, profile="driving"
+        )
     else:
-        p_lat, p_lng = (inc_lat, inc_lng)
-    dist_km, eta_min = calculate_route(p_lat, p_lng, inc_lat, inc_lng)
+        dist_km, eta_min = (None, None)
 
     now = datetime.utcnow()
     deadline = now + timedelta(seconds=90) # 90-second response window
@@ -992,9 +1468,12 @@ async def dispatch_responder_offer(
     db.add(assignment)
     await db.flush()
 
+    incident_assigned = False
+    prev_status = incident.status
     if incident.status in ["reported", "under_review", "confirmed"]:
-        prev_status = incident.status
         incident.status = "assigned"
+        incident.updated_at = now
+        incident_assigned = True
         db.add(IncidentStatusEvent(
             incident_id=incident.id,
             from_status=prev_status,
@@ -1027,7 +1506,8 @@ async def dispatch_responder_offer(
         }
     ))
 
-    outbox_ev = await create_outbox_event(
+    outbox_events = []
+    outbox_events.append(await create_outbox_event(
         session=db,
         aggregate_type="Assignment",
         aggregate_id=assignment.id,
@@ -1041,15 +1521,40 @@ async def dispatch_responder_offer(
             "eta_minutes": eta_min,
             "distance_km": dist_km,
         }
-    )
+    ))
+    if incident_assigned:
+        outbox_events.append(await create_outbox_event(
+            session=db,
+            aggregate_type="Incident",
+            aggregate_id=incident.id,
+            event_type="incident.updated",
+            payload=attach_reporter_targets(
+                {
+                    "incident_id": str(incident.id),
+                    "public_code": incident.public_code,
+                    "from_status": prev_status,
+                    "to_status": "assigned",
+                    "reason": f"Dispatch offer sent to {responder.unit_code}",
+                },
+                incident,
+            ),
+        ))
+        outbox_events.append(await create_outbox_event(
+            session=db,
+            aggregate_type="Incident",
+            aggregate_id=incident.id,
+            event_type="alert.broadcast",
+            payload=build_public_alert_payload(incident),
+        ))
 
     responder.availability_status = "busy"
     await db.commit()
 
-    try:
-        await broadcast_outbox_event(outbox_ev)
-    except Exception as e:
-        logger.warning(f"Failed immediate broadcast for assignment.offered: {e}")
+    for ev in outbox_events:
+        try:
+            await broadcast_outbox_event(ev)
+        except Exception as e:
+            logger.warning(f"Failed immediate broadcast for {ev.event_type}: {e}")
 
     load_stmt = (
         select(Assignment)

@@ -184,8 +184,8 @@ def test_uat1_student_sos_idempotency_and_privacy_coarsening():
     assert alerts[0].coarsened is True
     assert "Bhopal Metro Area" in alerts[0].title
     assert "10 No. Market Lane" not in alerts[0].title
-    assert alerts[0].location["lat"] != 23.21674
-    assert alerts[0].location["lng"] != 77.43444
+    assert alerts[0].location is None
+    assert alerts[0].distanceLabel == "Active area alert"
 
 
 # ---------------------------------------------------------------------------

@@ -2,16 +2,19 @@ import { CommandShell } from "@/components/common/CommandShell";
 import { DuplicateResolutionPanel } from "@/features/operator/components/DuplicateResolutionPanel";
 import { ReportMergeModal } from "@/components/coordination/ReportMergeModal";
 import { Button } from "@/components/ui/button";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { api, type DuplicatePairing } from "@/lib/api";
 import type { Incident } from "@/types/incident";
+import { useLiveEvents } from "@/hooks/useLiveEvents";
 
 export function DuplicateMergeReviewPage() {
+  const { events } = useLiveEvents();
   const [open, setOpen] = useState(false);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [pairings, setPairings] = useState<DuplicatePairing[]>([]);
   const [targetId, setTargetId] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const lastLiveEventIdRef = useRef<string | null>(null);
 
   const loadData = useCallback(async () => {
     const [incList, dupList] = await Promise.all([
@@ -28,6 +31,23 @@ export function DuplicateMergeReviewPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (events.length === 0) return;
+    const latest = events[0];
+    if (latest.id === lastLiveEventIdRef.current) return;
+    lastLiveEventIdRef.current = latest.id;
+
+    if (
+      latest.type === "incident.merged" ||
+      latest.type === "incident.split" ||
+      latest.type === "incident.updated" ||
+      latest.type === "report.received" ||
+      latest.type === "ai.assessment.ready"
+    ) {
+      void loadData();
+    }
+  }, [events, loadData]);
 
   const targetIncident = incidents.find((i) => i.id === targetId) ?? incidents[0];
   const secondaryIncident = incidents.find((i) => i.id !== targetIncident?.id && i.reportIds.length > 0);

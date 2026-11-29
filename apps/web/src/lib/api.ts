@@ -77,10 +77,15 @@ export interface DispatchRecommendation {
   displayName: string;
   responderType: string;
   capabilities: string[];
-  distanceKm: number;
-  etaMinutes: number;
+  distanceKm?: number | null;
+  etaMinutes?: number | null;
   score: number;
   matchReason: string;
+  availabilityStatus?: string;
+  locationUnknown?: boolean;
+  locationStale?: boolean;
+  lastSeenLabel?: string | null;
+  routeSource?: string;
 }
 
 export interface IncidentDetail {
@@ -144,13 +149,19 @@ export function normalizeUrgency(raw: unknown): Urgency {
 }
 
 function mapReport(r: RawRecord): Report {
-  const rawLoc = (r.location && typeof r.location === "object" ? r.location : { lat: 23.2599, lng: 77.4126, source: "gps" }) as GeoPoint;
-  const loc: GeoPoint = sanitizeToBhopal({
-    lat: rawLoc.lat,
-    lng: rawLoc.lng,
-    source: (rawLoc.source as GeoPoint["source"]) || "gps",
-    accuracyMeters: rawLoc.accuracyMeters,
-  });
+  const rawLoc = (r.location && typeof r.location === "object" ? r.location : { lat: 0, lng: 0, source: "unknown" }) as GeoPoint & { locationUnknown?: boolean };
+  const isUnknown =
+    rawLoc.source === "unknown" ||
+    Boolean(rawLoc.locationUnknown) ||
+    (Math.abs(Number(rawLoc.lat ?? 0)) < 1e-6 && Math.abs(Number(rawLoc.lng ?? 0)) < 1e-6);
+  const loc: GeoPoint = isUnknown
+    ? { lat: 0, lng: 0, source: "unknown" }
+    : sanitizeToBhopal({
+        lat: rawLoc.lat,
+        lng: rawLoc.lng,
+        source: (rawLoc.source as GeoPoint["source"]) || "gps",
+        accuracyMeters: rawLoc.accuracyMeters,
+      });
   return {
     id: String(r.id),
     reporterId: String(r.reporterId || r.reporter_id || "usr_citizen"),
@@ -164,19 +175,29 @@ function mapReport(r: RawRecord): Report {
     processingState: (r.processingState || r.processing_state || "received") as Report["processingState"],
     deliveryState: (r.deliveryState || r.delivery_state || "received_by_server") as Report["deliveryState"],
     incidentId: r.incidentId || r.incident_id ? String(r.incidentId || r.incident_id) : undefined,
+    incidentStatus:
+      r.incidentStatus || r.incident_status
+        ? (String(r.incidentStatus || r.incident_status) as IncidentStatus)
+        : undefined,
     cancelledReason: r.cancelledReason || r.cancelled_reason ? String(r.cancelledReason || r.cancelled_reason) : undefined,
     synthetic: Boolean(r.synthetic ?? false),
   };
 }
 
 function mapIncident(inc: RawRecord): Incident {
-  const rawLoc = (inc.location && typeof inc.location === "object" ? inc.location : { lat: 23.2599, lng: 77.4126, source: "gps" }) as GeoPoint;
-  const loc: GeoPoint = sanitizeToBhopal({
-    lat: rawLoc.lat,
-    lng: rawLoc.lng,
-    source: (rawLoc.source as GeoPoint["source"]) || "gps",
-    accuracyMeters: rawLoc.accuracyMeters,
-  });
+  const rawLoc = (inc.location && typeof inc.location === "object" ? inc.location : { lat: 0, lng: 0, source: "unknown" }) as GeoPoint & { locationUnknown?: boolean };
+  const isUnknown =
+    rawLoc.source === "unknown" ||
+    Boolean(rawLoc.locationUnknown) ||
+    (Math.abs(Number(rawLoc.lat ?? 0)) < 1e-6 && Math.abs(Number(rawLoc.lng ?? 0)) < 1e-6);
+  const loc: GeoPoint = isUnknown
+    ? { lat: 0, lng: 0, source: "unknown" }
+    : sanitizeToBhopal({
+        lat: rawLoc.lat,
+        lng: rawLoc.lng,
+        source: (rawLoc.source as GeoPoint["source"]) || "gps",
+        accuracyMeters: rawLoc.accuracyMeters,
+      });
   const rawId = String(inc.id);
   const publicCode = String(inc.publicCode || inc.public_code || `INC-${rawId.slice(0, 4)}`);
   const rawIds = inc.reportIds ?? inc.report_ids;
@@ -382,6 +403,7 @@ export const api = {
     idempotencyKey: string;
     delivered: boolean;
     mediaAssetIds?: string[];
+    occurredAt?: string;
   }): Promise<Report> {
     if (!input.delivered) {
       throw new Error("offline");
@@ -394,6 +416,7 @@ export const api = {
         location_label: input.locationLabel,
         idempotencyKey: input.idempotencyKey,
         idempotency_key: input.idempotencyKey,
+        ...(input.occurredAt ? { occurredAt: input.occurredAt, occurred_at: input.occurredAt } : {}),
       });
     } else {
       res = await http.post("/citizen/reports", {
@@ -407,6 +430,7 @@ export const api = {
         idempotency_key: input.idempotencyKey,
         mediaAssetIds: input.mediaAssetIds ?? [],
         media_asset_ids: input.mediaAssetIds ?? [],
+        ...(input.occurredAt ? { occurredAt: input.occurredAt, occurred_at: input.occurredAt } : {}),
       });
     }
     return mapReport(res.data as RawRecord);

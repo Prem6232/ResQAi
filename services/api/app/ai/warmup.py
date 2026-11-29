@@ -1,13 +1,54 @@
 from __future__ import annotations
 
 import logging
-from typing import Dict
+from pathlib import Path
+from typing import Any, Dict
 
-from app.ai.hf_bootstrap import ensure_models_downloaded
+from app.ai.hf_bootstrap import _existing_local_model_dir, ensure_models_downloaded
 from app.ai.remote_client import resolve_remote_endpoint
 from app.core.config import settings
 
 logger = logging.getLogger("sentinelgrid.ai.warmup")
+
+_PIPELINE_REMOTE_SETTINGS = {
+    "text_classifier": ("TEXT_INFERENCE_URL", "/classify-text"),
+    "voice_transcriber": ("VOICE_INFERENCE_URL", "/transcribe-voice"),
+    "duplicate_matcher": ("DUPLICATE_INFERENCE_URL", "/match-duplicates"),
+    "vision_detector": ("VISION_INFERENCE_URL", "/detect"),
+}
+
+
+def check_ai_readiness() -> Dict[str, Any]:
+    """
+    Verify that in live mode each AI pipeline resolves either a remote inference URL
+    or a local model directory containing weights. Never attempts heavy downloads or loads.
+    """
+    if settings.AI_ADAPTER_MODE == "mock":
+        return {
+            "ai_mode": "mock",
+            "ai_ready": True,
+            "pipelines": {k: {"ready": True, "source": "mock"} for k in _PIPELINE_REMOTE_SETTINGS},
+        }
+
+    anchor = Path(__file__)
+    pipelines: Dict[str, Dict[str, Any]] = {}
+    for key, (attr_name, default_path) in _PIPELINE_REMOTE_SETTINGS.items():
+        remote_url = resolve_remote_endpoint(getattr(settings, attr_name, ""), default_path)
+        if remote_url:
+            pipelines[key] = {"ready": True, "source": "remote"}
+            continue
+        local_dir = _existing_local_model_dir(key, anchor)
+        if local_dir is not None:
+            pipelines[key] = {"ready": True, "source": "local"}
+        else:
+            pipelines[key] = {"ready": False, "source": "missing"}
+
+    ai_ready = all(info["ready"] for info in pipelines.values())
+    return {
+        "ai_mode": settings.AI_ADAPTER_MODE,
+        "ai_ready": ai_ready,
+        "pipelines": pipelines,
+    }
 
 
 def preload_live_models() -> Dict[str, str]:

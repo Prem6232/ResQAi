@@ -41,49 +41,97 @@ def process_report_ai_task(self, report_id_str: str) -> Dict[str, Any]:
 
 async def async_relay_outbox_events(batch_size: int = 50) -> int:
     """
-    Relay worker claiming pending events using FOR UPDATE SKIP LOCKED.
-    Dispatches Celery AI tasks for ingested citizen reports and SOS beacons,
-    and relays follow-up 'ai.assessment.ready' events immediately.
+    Relay worker claiming pending events using FOR UPDATE SKIP LOCKED, releasing DB
+    row locks before executing AI pipelines, retrying on error, and pruning stale events.
     """
+    from sqlalchemy import delete, select
+    from datetime import timedelta
+    from app.models.outbox import OutboxEvent
+
     total_processed = 0
+    _AI_EVENT_TYPES = {"report.created", "OUTBOX_SOS_CREATED", "citizen.report_submitted", "citizen.sos_created"}
+
     for _pass in range(2):
         ai_triggered = False
         async with AsyncSessionLocal() as session:
-            events = await claim_pending_outbox_events(session, batch_size=batch_size)
-            if not events:
+            claimed = await claim_pending_outbox_events(session, batch_size=batch_size)
+            if not claimed:
                 break
-
-            for ev in events:
-                try:
-                    if ev.event_type in ["report.created", "OUTBOX_SOS_CREATED", "citizen.report_submitted", "citizen.sos_created"]:
-                        ai_triggered = True
-                        try:
-                            await async_process_report_ai(str(ev.aggregate_id))
-                        except Exception as pipe_err:
-                            logger.warning(f"AI processing during relay failed: {pipe_err}")
-
-                    ev.status = "published"
-                    ev.processed_at = datetime.utcnow()
-                    total_processed += 1
-
-                    # Broadcast to realtime WebSocket and Redis pub/sub
-                    try:
-                        from app.modules.realtime import broadcast_outbox_event
-                        await broadcast_outbox_event(ev)
-                    except Exception as b_err:
-                        logger.warning(f"Realtime broadcast for outbox event {ev.id} failed: {b_err}")
-                except Exception as e:
-                    logger.error(f"Relay error processing outbox event {ev.id}: {e}", exc_info=True)
-                    ev.retry_count += 1
-                    if ev.retry_count >= 5:
-                        ev.status = "failed"
-                    ev.processed_at = datetime.utcnow()
-
+            claimed_snapshots = [
+                {
+                    "id": ev.id,
+                    "event_type": ev.event_type,
+                    "aggregate_id": ev.aggregate_id,
+                }
+                for ev in claimed
+            ]
+            # Mark claimed rows 'processing' and commit immediately to release FOR UPDATE locks
+            for ev in claimed:
+                ev.status = "processing"
             await session.commit()
+
+        for snap in claimed_snapshots:
+            ev_id = snap["id"]
+            ev_type = snap["event_type"]
+            agg_id = snap["aggregate_id"]
+            work_failed = False
+
+            if ev_type in _AI_EVENT_TYPES:
+                ai_triggered = True
+                try:
+                    await async_process_report_ai(str(agg_id))
+                except Exception as pipe_err:
+                    work_failed = True
+                    logger.error("AI processing during relay failed for event %s: %s", ev_id, pipe_err, exc_info=True)
+
+            async with AsyncSessionLocal() as finalize_session:
+                ev_row = (await finalize_session.execute(select(OutboxEvent).where(OutboxEvent.id == ev_id))).scalar_one_or_none()
+                if ev_row is None:
+                    continue
+                if work_failed:
+                    ev_row.retry_count += 1
+                    ev_row.processed_at = datetime.utcnow()
+                    if ev_row.retry_count >= 5:
+                        ev_row.status = "failed"
+                        logger.error("Outbox event %s (%s) permanently failed after 5 retries", ev_id, ev_type)
+                    else:
+                        ev_row.status = "pending"
+                    await finalize_session.commit()
+                    continue
+
+                ev_row.status = "published"
+                ev_row.processed_at = datetime.utcnow()
+                await finalize_session.commit()
+                total_processed += 1
+
+                try:
+                    from app.modules.realtime import broadcast_outbox_event
+                    await broadcast_outbox_event(ev_row)
+                except Exception as b_err:
+                    logger.warning(f"Realtime broadcast for outbox event {ev_row.id} failed: {b_err}")
+
         if not ai_triggered:
             break
 
     return total_processed
+
+
+async def async_prune_old_outbox_events(older_than_hours: int = 24) -> int:
+    """Prune published outbox events older than retention horizon."""
+    from datetime import timedelta
+    from sqlalchemy import delete
+    from app.models.outbox import OutboxEvent
+
+    cutoff = datetime.utcnow() - timedelta(hours=older_than_hours)
+    async with AsyncSessionLocal() as session:
+        res = await session.execute(
+            delete(OutboxEvent).where(
+                OutboxEvent.status == "published",
+                OutboxEvent.processed_at < cutoff,
+            )
+        )
+        await session.commit()
+        return int(res.rowcount or 0)
 
 @celery_app.task(name="app.ai.celery_tasks.relay_outbox_events_task")
 def relay_outbox_events_task() -> int:

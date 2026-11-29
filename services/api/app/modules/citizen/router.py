@@ -10,6 +10,7 @@ from app.ai.schemas import TextAssessmentSchema
 from app.modules.citizen.schemas import (
     SOSRequest,
     ReportCreateRequest,
+    ReportLocationUpdateRequest,
     ReportResponse,
     CancelReportRequest,
     TriagePreviewRequest,
@@ -19,6 +20,7 @@ from app.modules.citizen.schemas import (
 from app.modules.citizen.service import (
     create_sos_beacon,
     create_citizen_report,
+    update_citizen_report_location,
     list_citizen_reports,
     get_citizen_report,
     cancel_citizen_report,
@@ -62,6 +64,21 @@ async def submit_report(
     """
     report_resp, created = await create_citizen_report(db, current_user, payload)
     return report_resp
+
+@router.patch(
+    "/reports/{id}/location",
+    response_model=ReportResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Attach follow-up GPS fix to an existing report",
+)
+async def update_report_location(
+    id: str,
+    payload: ReportLocationUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await update_citizen_report_location(db, current_user, id, payload)
+
 
 @router.get(
     "/reports",

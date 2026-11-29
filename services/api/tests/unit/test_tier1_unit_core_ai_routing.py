@@ -289,12 +289,14 @@ def test_text_classifier_adapter_live_muril_onnx_and_fallback(monkeypatch):
     assert flood.suggestedCategory == "water_flood"
     assert slang.suggestedCategory == "other"
 
-    # Missing ONNX path falls back cleanly to deterministic mock inference
+    # Missing ONNX path in live mode returns explicit unavailable assessment (no fabricated mock output)
     from app.core.config import settings
     monkeypatch.setattr(settings, "TEXT_CLASSIFIER_MODEL_DIR", str(onnx_dir / "nonexistent_subdir"))
     fallback = asyncio.run(clf.predict("Dense black smoke near New Market transformer"))
-    assert fallback.suggestedCategory == "fire_smoke"
-    assert fallback.modelVersion == "distilbert-emergency-v1-mock"
+    assert fallback.suggestedCategory == "unavailable"
+    assert fallback.modelScore is None
+    assert fallback.reviewRequired is True
+    assert fallback.modelVersion == "unavailable"
 
 
 def test_voice_transcriber_live_whisper_and_chained_classifier(monkeypatch):
@@ -326,11 +328,15 @@ def test_voice_transcriber_live_whisper_and_chained_classifier(monkeypatch):
     assert t_res.suggestedCategory == "fire_smoke"
     assert v_s3.transcript == v_direct.transcript
 
-    # Missing Whisper path falls back cleanly to mock without crashing
+    # Missing Whisper path in live mode returns explicit unavailable transcription (no fabricated smoke transcript)
     from app.core.config import settings
     monkeypatch.setattr(settings, "VOICE_TRANSCRIBER_MODEL_DIR", str(whisper_dir / "nonexistent_subdir"))
     fallback = asyncio.run(vt.predict(file_bytes=wav_bytes))
-    assert fallback.modelVersion == "faster-whisper-medium-mock"
+    assert fallback.modelVersion == "unavailable"
+    assert fallback.adapter == "unavailable"
+    assert fallback.transcript == ""
+    assert fallback.confidence is None
+    assert fallback.reviewRequired is True
 
 
 def test_duplicate_matcher_live_e5_onnx_and_fallback(monkeypatch):
@@ -410,21 +416,19 @@ def test_duplicate_matcher_live_e5_onnx_and_fallback(monkeypatch):
     assert flood_by_code["DUP-HI-MISTAG"].score > flood_by_code["NEG-SAME-PLACE"].score
     assert any("e5-small-indian-duplicate-v1-onnx" in s for s in flood_by_code["DUP-HI-MISTAG"].signals)
 
-    # Missing ONNX path falls back cleanly to heuristic without crashing
+    # Missing ONNX path in live mode raises so pipeline marks ai_failed instead of fabricating semantic match
     from app.core.config import settings
     monkeypatch.setattr(settings, "DUPLICATE_MATCHER_MODEL_DIR", str(onnx_dir / "nonexistent_subdir"))
-    fallback = asyncio.run(
-        matcher.predict(
-            category="fire_smoke",
-            text="Chuna Bhatti square fire",
-            lat=23.2313,
-            lng=77.4340,
-            candidates=cands[:1],
+    with pytest.raises(RuntimeError, match="Live duplicate matcher unavailable"):
+        asyncio.run(
+            matcher.predict(
+                category="fire_smoke",
+                text="Chuna Bhatti square fire",
+                lat=23.2313,
+                lng=77.4340,
+                candidates=cands[:1],
+            )
         )
-    )
-    assert len(fallback) == 1
-    assert fallback[0].incidentId == "DUP-H2E"
-    assert fallback[0].recommendation == "likely_related"
 
 
 def test_vision_detector_live_fcos_onnx_and_fallback(monkeypatch):
@@ -466,12 +470,15 @@ def test_vision_detector_live_fcos_onnx_and_fallback(monkeypatch):
     assert res_neg.boundingBoxes == []
     assert res_s3.finding == res_pos.finding and res_s3.modelScore == res_pos.modelScore
 
-    # Missing ONNX path falls back cleanly to mock without crashing
+    # Missing ONNX path in live mode returns unavailable vision result (never fabricated fire/smoke boxes)
     from app.core.config import settings
     monkeypatch.setattr(settings, "VISION_DETECTOR_MODEL_DIR", str(onnx_dir / "nonexistent_subdir"))
     fallback = asyncio.run(vd.predict(file_bytes=pos_bytes))
-    assert fallback.modelVersion == "yolov8-fire-smoke-v2-mock"
-    assert fallback.adapter == "labelled_demo_adapter"
+    assert fallback.finding == "unavailable"
+    assert fallback.modelScore is None
+    assert fallback.modelVersion == "unavailable"
+    assert fallback.adapter == "unavailable"
+    assert fallback.boundingBoxes == []
 
 
 def test_cloud_asyncpg_redis_and_hf_hub_bootstrap(monkeypatch, tmp_path):

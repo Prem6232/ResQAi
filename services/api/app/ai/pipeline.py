@@ -37,6 +37,50 @@ _PLACEHOLDER_REPORT_TEXTS = {
     "sos from citizen app",
 }
 
+def _upsert_assessment(
+    session: AsyncSession,
+    report: Report,
+    pipeline_type: str,
+    *,
+    model_name: str,
+    model_version: str,
+    confidence_score: Optional[float],
+    explanation: Optional[str],
+    raw_output: Dict[str, Any],
+    is_flagged_uncertain: bool,
+) -> AIAssessment:
+    """Update existing assessment for (report, pipeline_type) or insert a new one (idempotent)."""
+    from sqlalchemy.orm import attributes
+
+    try:
+        existing_list = attributes.instance_state(report).dict.get("ai_assessments") or []
+    except Exception:
+        existing_list = getattr(report, "ai_assessments", None) or []
+
+    existing = next((a for a in existing_list if getattr(a, "pipeline_type", None) == pipeline_type), None)
+    if existing is not None:
+        existing.model_name = model_name
+        existing.model_version = model_version
+        existing.confidence_score = confidence_score
+        existing.explanation = explanation
+        existing.raw_output = raw_output
+        existing.is_flagged_uncertain = is_flagged_uncertain
+        return existing
+
+    created = AIAssessment(
+        report_id=report.id,
+        pipeline_type=pipeline_type,
+        model_name=model_name,
+        model_version=model_version,
+        confidence_score=confidence_score,
+        explanation=explanation,
+        raw_output=raw_output,
+        is_flagged_uncertain=is_flagged_uncertain,
+    )
+    session.add(created)
+    return created
+
+
 async def execute_report_ai_pipeline(
     session: AsyncSession,
     report_id: uuid.UUID
@@ -81,68 +125,96 @@ async def execute_report_ai_pipeline(
         try:
             primary_audio = audio_assets[0]
             voice_output = await voice_transcriber.predict(s3_key=primary_audio.s3_key)
-            
-            assessment = AIAssessment(
-                report_id=report.id,
-                pipeline_type="voice_transcription",
+            is_voice_unavailable = (
+                voice_output.adapter == "unavailable"
+                or voice_output.modelVersion == "unavailable"
+            )
+            is_voice_mock = "mock" in (voice_output.modelVersion or "").lower()
+            conf_val = voice_output.confidence if voice_output.confidence is not None else 0.0
+            is_voice_unverified = bool(
+                is_voice_unavailable or is_voice_mock or conf_val < 0.70 or voice_output.unverified
+            )
+            voice_output.unverified = is_voice_unverified
+            voice_output.reviewRequired = bool(voice_output.reviewRequired or is_voice_unverified)
+            if is_voice_unavailable:
+                has_failure = True
+
+            _upsert_assessment(
+                session,
+                report,
+                "voice_transcription",
                 model_name="VoiceTranscriberAdapter",
                 model_version=(voice_output.modelVersion or "unknown")[:50],
                 confidence_score=voice_output.confidence,
-                explanation=f"Voice memo transcribed in {voice_output.detectedLanguage}",
+                explanation=(
+                    "Live voice transcription unavailable. Human review required."
+                    if is_voice_unavailable
+                    else f"Voice memo transcribed in {voice_output.detectedLanguage}"
+                ),
                 raw_output=voice_output.model_dump(),
-                is_flagged_uncertain=(voice_output.confidence < 0.80),
+                is_flagged_uncertain=bool(is_voice_unavailable or is_voice_mock or conf_val < 0.80),
             )
-            session.add(assessment)
 
-            # Populate empty/placeholder report text with voice transcript without mutating typed citizen text
-            if voice_output.transcript:
+            # Never overwrite report.raw_text from mock, unavailable, or low-confidence transcripts.
+            if (
+                voice_output.transcript
+                and not is_voice_unavailable
+                and not is_voice_mock
+                and conf_val >= 0.70
+            ):
                 cleaned_raw = (report.raw_text or "").strip()
                 if cleaned_raw.lower() in _PLACEHOLDER_REPORT_TEXTS:
                     report.raw_text = voice_output.transcript
         except Exception as e:
             logger.error(f"Voice transcription failed for report {report.id}: {e}", exc_info=True)
             has_failure = True
-            session.add(
-                AIAssessment(
-                    report_id=report.id,
-                    pipeline_type="voice_transcription",
-                    model_name="VoiceTranscriberAdapter",
-                    model_version="error-fallback",
-                    confidence_score=None,
-                    explanation=f"Voice transcription error: {str(e)}",
-                    raw_output={"error": str(e), "reviewRequired": True},
-                    is_flagged_uncertain=True,
-                )
+            _upsert_assessment(
+                session,
+                report,
+                "voice_transcription",
+                model_name="VoiceTranscriberAdapter",
+                model_version="error-fallback",
+                confidence_score=None,
+                explanation=f"Voice transcription error: {str(e)}",
+                raw_output={"error": str(e), "reviewRequired": True, "unverified": True},
+                is_flagged_uncertain=True,
             )
 
     # 2. Text Classification
     try:
         text_output = await text_classifier.predict(report.raw_text or "")
-        assessment = AIAssessment(
-            report_id=report.id,
-            pipeline_type="text_classifier",
+        is_text_unavailable = (
+            text_output.adapter == "unavailable"
+            or text_output.suggestedCategory == "unavailable"
+            or text_output.modelVersion == "unavailable"
+        )
+        if is_text_unavailable:
+            has_failure = True
+            text_output.reviewRequired = True
+        _upsert_assessment(
+            session,
+            report,
+            "text_classifier",
             model_name="TextClassifierAdapter",
             model_version=(text_output.modelVersion or "unknown")[:50],
             confidence_score=text_output.modelScore,
             explanation=text_output.explanation,
             raw_output=text_output.model_dump(),
-            is_flagged_uncertain=text_output.reviewRequired,
+            is_flagged_uncertain=bool(text_output.reviewRequired or is_text_unavailable),
         )
-        session.add(assessment)
     except Exception as e:
         logger.error(f"Text classification failed for report {report.id}: {e}", exc_info=True)
         has_failure = True
-        session.add(
-            AIAssessment(
-                report_id=report.id,
-                pipeline_type="text_classifier",
-                model_name="TextClassifierAdapter",
-                model_version="error-fallback",
-                confidence_score=None,
-                explanation=f"Text classification error: {str(e)}",
-                raw_output={"error": str(e), "reviewRequired": True},
-                is_flagged_uncertain=True,
-            )
+        _upsert_assessment(
+            session,
+            report,
+            "text_classifier",
+            model_name="TextClassifierAdapter",
+            model_version="error-fallback",
+            confidence_score=None,
+            explanation=f"Text classification error: {str(e)}",
+            raw_output={"error": str(e), "reviewRequired": True},
+            is_flagged_uncertain=True,
         )
 
     # 3. Vision Detection (if image media present)
@@ -151,31 +223,37 @@ async def execute_report_ai_pipeline(
         try:
             primary_img = image_assets[0]
             vision_output = await vision_detector.predict(s3_key=primary_img.s3_key)
-            assessment = AIAssessment(
-                report_id=report.id,
-                pipeline_type="vision_fire_smoke",
+            is_vision_unavailable = (
+                vision_output.adapter == "unavailable"
+                or vision_output.finding == "unavailable"
+                or vision_output.modelVersion == "unavailable"
+            )
+            if is_vision_unavailable:
+                has_failure = True
+            _upsert_assessment(
+                session,
+                report,
+                "vision_fire_smoke",
                 model_name="VisionDetectorAdapter",
                 model_version=(vision_output.modelVersion or "unknown")[:50],
                 confidence_score=vision_output.modelScore,
                 explanation=vision_output.explanation,
                 raw_output=vision_output.model_dump(),
-                is_flagged_uncertain=(vision_output.finding == "unavailable"),
+                is_flagged_uncertain=is_vision_unavailable,
             )
-            session.add(assessment)
         except Exception as e:
             logger.error(f"Vision detection failed for report {report.id}: {e}", exc_info=True)
             has_failure = True
-            session.add(
-                AIAssessment(
-                    report_id=report.id,
-                    pipeline_type="vision_fire_smoke",
-                    model_name="VisionDetectorAdapter",
-                    model_version="error-fallback",
-                    confidence_score=None,
-                    explanation=f"Vision detection error: {str(e)}",
-                    raw_output={"error": str(e), "reviewRequired": True},
-                    is_flagged_uncertain=True,
-                )
+            _upsert_assessment(
+                session,
+                report,
+                "vision_fire_smoke",
+                model_name="VisionDetectorAdapter",
+                model_version="error-fallback",
+                confidence_score=None,
+                explanation=f"Vision detection error: {str(e)}",
+                raw_output={"error": str(e), "reviewRequired": True},
+                is_flagged_uncertain=True,
             )
 
     # 4. Duplicate Matching
@@ -205,9 +283,10 @@ async def execute_report_ai_pipeline(
                 for s in cand.signals
             )
             dup_version = duplicate_matcher.get_model_version() if has_onnx_signal else "heuristic-v1"
-            assessment = AIAssessment(
-                report_id=report.id,
-                pipeline_type="duplicate_matching",
+            _upsert_assessment(
+                session,
+                report,
+                "duplicate_matching",
                 model_name="DuplicateMatcherAdapter",
                 model_version=(dup_version or "heuristic-v1")[:50],
                 confidence_score=duplicate_candidates[0].score,
@@ -215,7 +294,6 @@ async def execute_report_ai_pipeline(
                 raw_output={"candidates": [c.model_dump() for c in duplicate_candidates]},
                 is_flagged_uncertain=(duplicate_candidates[0].recommendation == "review"),
             )
-            session.add(assessment)
     except Exception as e:
         logger.error(f"Duplicate matching failed for report {report.id}: {e}", exc_info=True)
         has_failure = True

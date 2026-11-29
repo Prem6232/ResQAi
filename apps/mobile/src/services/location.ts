@@ -11,6 +11,33 @@ let cachedLocation: GeoPoint | null = null;
 let isRealGPSAcquired = false;
 let locationWatchers: Array<(coords: GeoPoint) => void> = [];
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function toRealGeoPoint(loc: Location.LocationObject): GeoPoint {
+  return {
+    lat: Number(loc.coords.latitude.toFixed(6)),
+    lng: Number(loc.coords.longitude.toFixed(6)),
+    accuracyMeters:
+      typeof loc.coords.accuracy === "number" ? Number(loc.coords.accuracy.toFixed(1)) : undefined,
+    source: "gps",
+    capturedAt: new Date(loc.timestamp || Date.now()).toISOString(),
+  };
+}
+
 export const mobileLocation = {
   /**
    * Request real OS foreground location permission from user
@@ -38,7 +65,7 @@ export const mobileLocation = {
   },
 
   /**
-   * Fetch the current real hardware GPS coordinates of the mobile device
+   * Fetch the current real hardware GPS coordinates of the mobile device (bounded wait)
    */
   async getCurrentLocation(): Promise<GeoPoint | null> {
     try {
@@ -54,28 +81,26 @@ export const mobileLocation = {
         console.warn("Device location services (GPS) are turned off on mobile device.");
       }
 
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
+      const position = await withTimeout(
+        Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        }),
+        6000,
+        "High-accuracy GPS fix"
+      );
 
-      const coords: GeoPoint = {
-        lat: Number(position.coords.latitude.toFixed(6)),
-        lng: Number(position.coords.longitude.toFixed(6)),
-      };
+      const coords = toRealGeoPoint(position);
 
       cachedLocation = coords;
       isRealGPSAcquired = true;
       locationWatchers.forEach((cb) => cb(coords));
       return coords;
     } catch (e) {
-      console.warn("Failed to get high-accuracy current location, trying last known position:", e);
+      console.warn("Failed to get high-accuracy current location, trying last known/balanced fix:", e);
       try {
         const lastKnown = await Location.getLastKnownPositionAsync();
         if (lastKnown) {
-          const coords: GeoPoint = {
-            lat: Number(lastKnown.coords.latitude.toFixed(6)),
-            lng: Number(lastKnown.coords.longitude.toFixed(6)),
-          };
+          const coords = toRealGeoPoint(lastKnown);
           cachedLocation = coords;
           isRealGPSAcquired = true;
           return coords;
@@ -83,7 +108,22 @@ export const mobileLocation = {
       } catch (lastErr) {
         console.warn("Last known position error:", lastErr);
       }
-      return cachedLocation;
+      try {
+        const balanced = await withTimeout(
+          Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          }),
+          4000,
+          "Balanced GPS fix"
+        );
+        const coords = toRealGeoPoint(balanced);
+        cachedLocation = coords;
+        isRealGPSAcquired = true;
+        locationWatchers.forEach((cb) => cb(coords));
+        return coords;
+      } catch {
+        return cachedLocation;
+      }
     }
   },
 
@@ -111,10 +151,7 @@ export const mobileLocation = {
             distanceInterval: 5, // or when moved 5 meters
           },
           (loc) => {
-            const coords: GeoPoint = {
-              lat: Number(loc.coords.latitude.toFixed(6)),
-              lng: Number(loc.coords.longitude.toFixed(6)),
-            };
+            const coords = toRealGeoPoint(loc);
             cachedLocation = coords;
             isRealGPSAcquired = true;
             locationWatchers.forEach((cb) => cb(coords));
@@ -138,6 +175,13 @@ export const mobileLocation = {
    */
   isRealGPS(): boolean {
     return isRealGPSAcquired;
+  },
+
+  /**
+   * Returns only a genuinely acquired hardware GPS fix (never a city fallback).
+   */
+  getLatestRealFix(): GeoPoint | null {
+    return isRealGPSAcquired && cachedLocation ? cachedLocation : null;
   },
 
   /**

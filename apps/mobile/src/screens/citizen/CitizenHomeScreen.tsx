@@ -7,18 +7,21 @@ import { TacticalCampusMap } from "../../components/map/TacticalCampusMap";
 import { ReportWizardModal } from "../../components/modals/ReportWizardModal";
 import { IncidentCategory, GeoPoint } from "../../types";
 import { mobileApi } from "../../services/api";
+import { mobileLocation } from "../../services/location";
 import { Feather } from "@expo/vector-icons";
 
 interface CitizenHomeScreenProps {
   onReportCreated: (report: any) => void;
   onNavigateToReports: () => void;
   currentLocation?: GeoPoint;
+  isRealGPS?: boolean;
 }
 
 export const CitizenHomeScreen: React.FC<CitizenHomeScreenProps> = ({
   onReportCreated,
   onNavigateToReports,
   currentLocation,
+  isRealGPS = false,
 }) => {
   const [wizardVisible, setWizardVisible] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<IncidentCategory>("fire_smoke");
@@ -34,12 +37,27 @@ export const CitizenHomeScreen: React.FC<CitizenHomeScreenProps> = ({
     setSosSending(true);
 
     try {
-      const liveCoords = currentLocation || { lat: 23.2599, lng: 77.4126 };
-      const sosResult = await mobileApi.triggerSOS(liveCoords);
+      const hasLiveLocation = Boolean(currentLocation && (isRealGPS || currentLocation.source === "gps"));
+      const fallbackRealFix =
+        typeof mobileLocation.getLatestRealFix === "function" ? mobileLocation.getLatestRealFix() : null;
+      const realFix = (hasLiveLocation ? currentLocation : null) ?? fallbackRealFix;
+      const sosResult = await mobileApi.triggerSOS(realFix);
       onReportCreated(sosResult);
+
+      if (!realFix) {
+        void mobileLocation.getCurrentLocation().then((freshFix) => {
+          if (freshFix) {
+            return mobileApi.updateReportLocation(sosResult.id, freshFix).catch(() => {});
+          }
+          return undefined;
+        });
+      }
+
       Alert.alert(
         "🚨 SOS SIGNAL BROADCASTED",
-        "Your emergency beacon and live location have been instantly transmitted to Bhopal Emergency Dispatch, Responders, and your trusted contacts.",
+        realFix
+          ? "Your emergency beacon and live GPS location have been transmitted to Bhopal Emergency Dispatch."
+          : "Your emergency SOS was delivered, but your device location is unavailable (GPS off or denied). Dispatch has been flagged to call you immediately.",
         [
           { text: "View My Report Status", onPress: onNavigateToReports },
           { text: "Dismiss", style: "cancel" },

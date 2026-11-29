@@ -121,10 +121,11 @@ def test_get_active_assignments_expires_overdue_offers_and_broadcasts_outbox():
     db.execute = AsyncMock(side_effect=[prof_res, asg_res])
     db.add = MagicMock()
     db.commit = AsyncMock()
+    exp_alert = MagicMock(event_type="alert.broadcast")
     exp_outbox = MagicMock(event_type="assignment.expired")
 
     with (
-        patch("app.modules.responder.service.create_outbox_event", AsyncMock(return_value=exp_outbox)),
+        patch("app.modules.responder.service.create_outbox_event", AsyncMock(side_effect=[exp_alert, exp_outbox])),
         patch("app.modules.responder.service.broadcast_outbox_event", AsyncMock()) as mock_bcast,
     ):
         active = _drive_coro(get_active_assignments_for_user(db, prof.user))
@@ -136,7 +137,9 @@ def test_get_active_assignments_expires_overdue_offers_and_broadcasts_outbox():
     added = [c.args[0] for c in db.add.call_args_list]
     assert any(isinstance(o, AssignmentEvent) and o.to_status == "expired" for o in added)
     assert any(isinstance(o, IncidentStatusEvent) and o.to_status == "confirmed" for o in added)
-    mock_bcast.assert_awaited_once_with(exp_outbox)
+    assert mock_bcast.await_count == 2
+    mock_bcast.assert_any_await(exp_alert)
+    mock_bcast.assert_any_await(exp_outbox)
 
 
 def test_responder_decline_and_failed_escalation_reopen_assigned_incident_and_reject_illegal_jumps():
@@ -216,7 +219,10 @@ def test_responder_decline_and_failed_escalation_reopen_assigned_incident_and_re
     db_fail.commit = AsyncMock()
 
     with (
-        patch("app.modules.responder.service.create_outbox_event", AsyncMock(side_effect=[MagicMock(), MagicMock()])),
+        patch(
+            "app.modules.responder.service.create_outbox_event",
+            AsyncMock(side_effect=[MagicMock(), MagicMock(), MagicMock()]),
+        ),
         patch("app.modules.responder.service.broadcast_outbox_event", AsyncMock()) as mock_fail_bcast,
     ):
         failed_dto = _drive_coro(
@@ -227,7 +233,7 @@ def test_responder_decline_and_failed_escalation_reopen_assigned_incident_and_re
 
     assert failed_dto.status == "failed"
     assert inc2.status == "confirmed"
-    assert mock_fail_bcast.await_count == 2
+    assert mock_fail_bcast.await_count == 3
 
 
 def test_responder_self_profile_history_and_cross_unit_rejection():

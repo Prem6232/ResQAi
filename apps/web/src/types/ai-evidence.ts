@@ -1,20 +1,24 @@
 import type { IncidentCategory, Urgency } from "./incident";
 
 export interface TextAssessment {
-  suggestedCategory: IncidentCategory;
-  suggestedUrgency: Urgency;
-  modelScore: number;
-  scoreMeaning: "Relative classifier score, not probability the incident is real.";
+  suggestedCategory: IncidentCategory | "unavailable";
+  suggestedUrgency: Urgency | "unavailable";
+  modelScore: number | null;
+  scoreMeaning: "Relative classifier score, not probability the incident is real." | string;
   reviewRequired: boolean;
   explanation: string;
   modelVersion: string;
+  adapter?: "live_model" | "unavailable" | "labelled_demo_adapter";
 }
 
 export interface VoiceAssessment {
   transcript: string;
   detectedLanguage: string;
-  confidence: number;
+  confidence: number | null;
   modelVersion?: string;
+  adapter?: "live_model" | "unavailable" | "labelled_demo_adapter";
+  reviewRequired?: boolean;
+  unverified?: boolean;
 }
 
 export interface VisionBoundingBox {

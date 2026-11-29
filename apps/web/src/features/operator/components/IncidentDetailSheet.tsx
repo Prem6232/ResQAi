@@ -41,9 +41,15 @@ export function IncidentDetailSheet({
         {evidence?.voice ? (
           <div className="rounded-2xl bg-sky-50/70 p-3 text-xs">
             <p className="font-semibold text-sky-900">
-              Voice transcript ({evidence.voice.detectedLanguage}) · {Math.round(evidence.voice.confidence * 100)}%
+              Voice transcript ({evidence.voice.detectedLanguage}) ·{" "}
+              {evidence.voice.confidence != null
+                ? `${Math.round(evidence.voice.confidence * 100)}%`
+                : "Unavailable"}
+              {evidence.voice.unverified ? " · Unverified" : ""}
             </p>
-            <p className="mt-1 text-ink-800">"{evidence.voice.transcript}"</p>
+            <p className="mt-1 text-ink-800">
+              {evidence.voice.transcript ? `"${evidence.voice.transcript}"` : "Voice transcription unavailable."}
+            </p>
           </div>
         ) : null}
         {evidence?.text ? (

@@ -161,7 +161,7 @@ async def register_user(db: AsyncSession, payload: RegisterPayload) -> TokenResp
         email=loaded_user.email,
         role=loaded_user.role,
     )
-    await store_refresh_token(str(loaded_user.id), refresh_jti)
+    await store_refresh_token(str(loaded_user.id), refresh_jti, db=db)
 
     return build_token_response(loaded_user, access_token, refresh_token_str, expires_at)
 
@@ -232,7 +232,7 @@ async def login_user(
         email=user.email,
         role=user.role,
     )
-    await store_refresh_token(str(user.id), refresh_jti)
+    await store_refresh_token(str(user.id), refresh_jti, db=db)
 
     # Clear rate limit counter on successful login
     await reset_rate_limit(rate_limit_key)
@@ -257,8 +257,8 @@ async def refresh_user_token(
     if not user_id or not jti:
         raise UnauthorizedError(message="Malformed refresh token")
 
-    # Atomic verification & revocation in Redis
-    is_valid = await verify_and_revoke_refresh_token(user_id, jti)
+    # Atomic verification & revocation in Redis or DB fallback
+    is_valid = await verify_and_revoke_refresh_token(user_id, jti, db=db)
     if not is_valid:
         raise UnauthorizedError(message="Refresh token has expired, been revoked, or already used")
 
@@ -284,13 +284,13 @@ async def refresh_user_token(
         email=user.email,
         role=user.role,
     )
-    await store_refresh_token(str(user.id), new_refresh_jti)
+    await store_refresh_token(str(user.id), new_refresh_jti, db=db)
 
     return build_token_response(user, access_token, new_refresh_token, expires_at)
 
-async def logout_user(token: str) -> LogoutResponse:
+async def logout_user(token: str, db: Optional[AsyncSession] = None) -> LogoutResponse:
     """
-    Revoke access token by blacklisting its JTI in Redis for its remaining TTL.
+    Revoke access token by blacklisting its JTI in Redis (or DB fallback) for its remaining TTL.
     """
     payload = decode_jwt_token(token)
     jti = payload.get("jti")
@@ -299,6 +299,6 @@ async def logout_user(token: str) -> LogoutResponse:
     if jti and exp:
         now_ts = int(datetime.now(timezone.utc).timestamp())
         remaining_ttl = max(1, exp - now_ts)
-        await blacklist_token(jti, remaining_ttl)
+        await blacklist_token(jti, remaining_ttl, db=db)
 
     return LogoutResponse(ok=True, message="Successfully logged out")

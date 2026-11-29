@@ -24,6 +24,9 @@ export type ReportStatus =
 export interface GeoPoint {
   lat: number;
   lng: number;
+  accuracyMeters?: number;
+  source?: "gps" | "manual_map" | "unknown";
+  capturedAt?: string;
 }
 
 export interface UserProfile {

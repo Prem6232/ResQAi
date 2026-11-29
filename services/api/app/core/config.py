@@ -60,21 +60,22 @@ class Settings(BaseSettings):
 
     # Geospatial / Routing
     OSRM_BASE_URL: str = "https://router.project-osrm.org"
+    NORMALIZE_LEGACY_SEED_COORDS: Union[bool, None] = None
 
     # Security / JWT
     JWT_SECRET: str = "dev_jwt_secret_sentinelgrid_supersecure_32chars_min"
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 # 24 hours for dev/drill
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # 1 hour access token TTL
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # CORS
+    # CORS (explicit allowlist in production; localhost regex added in development middleware)
     CORS_ORIGINS: Union[List[str], str] = [
         "https://res-q-ai-coral.vercel.app",
         "http://localhost:5173",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
     ]
-    CORS_ORIGIN_REGEX: str = r"^https://[a-zA-Z0-9-]+\.vercel\.app$|^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+    CORS_ORIGIN_REGEX: str = ""
 
     # Celery & Worker
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"

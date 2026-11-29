@@ -147,6 +147,7 @@ class _OnnxTextClassifierRuntime:
             reviewRequired=review_required,
             explanation=explanation,
             modelVersion=f"muril-indian-emergency-v1-onnx ({self.model_filename})",
+            adapter="live_model",
         )
 
 
@@ -177,15 +178,26 @@ class TextClassifierAdapter(BaseAIAdapter):
                 reviewRequired=True,
                 explanation="No text description provided. Human operator review strongly advised.",
                 modelVersion="distilbert-emergency-v1-mock" if self.is_mock else "muril-indian-emergency-v1-onnx",
+                adapter="labelled_demo_adapter" if self.is_mock else "live_model",
             )
 
-        if not self.is_mock:
-            try:
-                return await self._live_inference(text)
-            except Exception as e:
-                logger.warning(f"Live ONNX text classifier failed: {e}. Falling back to rule-based mock engine.")
+        if self.is_mock:
+            return self._mock_inference(text)
 
-        return self._mock_inference(text)
+        try:
+            return await self._live_inference(text)
+        except Exception as e:
+            logger.error("Live text classification failed: %s", e)
+            return TextAssessmentSchema(
+                suggestedCategory="unavailable",
+                suggestedUrgency="high",
+                modelScore=None,
+                scoreMeaning="Live classifier unavailable; human operator triage required.",
+                reviewRequired=True,
+                explanation=f"Live AI text classification unavailable ({e}). Operator review required.",
+                modelVersion="unavailable",
+                adapter="unavailable",
+            )
 
     def _mock_inference(self, text: str) -> TextAssessmentSchema:
         lower = text.lower()

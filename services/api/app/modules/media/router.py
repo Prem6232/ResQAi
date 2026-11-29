@@ -34,7 +34,7 @@ async def request_upload_url(
     Generate short-lived presigned PUT URL for uploading evidence photos/audio/video.
     Enforces MIME type allowlist and 15MB maximum file size.
     """
-    return await create_presigned_upload(db, payload)
+    return await create_presigned_upload(db, payload, current_user)
 
 @router.post(
     "/{id}/confirm",
@@ -52,7 +52,7 @@ async def confirm_upload(
     Validate and confirm media upload. Optionally associates asset with a Report ID.
     """
     report_id = payload.report_id if payload else None
-    return await confirm_media_asset(db, id, report_id)
+    return await confirm_media_asset(db, id, current_user, report_id)
 
 @router.get(
     "/{id}/url",
@@ -68,4 +68,4 @@ async def get_media_url_endpoint(
     """
     Return temporary presigned URL for downloading or viewing an evidence asset.
     """
-    return await get_media_asset_response(db, id)
+    return await get_media_asset_response(db, id, current_user)

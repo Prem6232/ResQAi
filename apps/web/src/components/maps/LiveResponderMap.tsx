@@ -328,7 +328,9 @@ export function LiveResponderMap({
         if (r.lastLocation) pts.push({ lat: r.lastLocation.lat, lng: r.lastLocation.lng });
       }
       for (const inc of incidents) {
-        pts.push({ lat: inc.location.lat, lng: inc.location.lng });
+        if (inc.location.source !== "unknown") {
+          pts.push({ lat: inc.location.lat, lng: inc.location.lng });
+        }
       }
       return pts;
     }
@@ -490,14 +492,16 @@ export function LiveResponderMap({
 
           {mode === "control_room" ? (
             <>
-              {incidents.map((inc) => (
-                <IncidentMarker
-                  key={inc.id}
-                  incident={inc}
-                  selected={selectedIncidentId === inc.id}
-                  onSelect={onSelectIncident}
-                />
-              ))}
+              {incidents
+                .filter((inc) => inc.location.source !== "unknown")
+                .map((inc) => (
+                  <IncidentMarker
+                    key={inc.id}
+                    incident={inc}
+                    selected={selectedIncidentId === inc.id}
+                    onSelect={onSelectIncident}
+                  />
+                ))}
               {trackableResponders.map((resp) => (
                 <ResponderMarker
                   key={resp.id}

@@ -84,8 +84,17 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
     return haversine_distance_meters(lat1, lon1, lat2, lon2) / 1000.0
 
 def normalize_legacy_coords_to_bhopal(lat: float, lng: float) -> Tuple[float, float]:
-    """Translate legacy Delhi-seed coordinates into Bhopal Metro bounds when computing ETAs."""
-    if 28.4 <= lat <= 28.8 and 77.0 <= lng <= 77.5:
+    """
+    Translate legacy Delhi-seed coordinates into Bhopal Metro bounds only when enabled
+    (development/demo mode or explicit NORMALIZE_LEGACY_SEED_COORDS=true).
+    In production, real coordinates are never silently altered.
+    """
+    from app.core.config import settings
+
+    enabled = settings.NORMALIZE_LEGACY_SEED_COORDS
+    if enabled is None:
+        enabled = (settings.ENVIRONMENT or "").lower() != "production"
+    if enabled and 28.4 <= lat <= 28.8 and 77.0 <= lng <= 77.5:
         return (round(lat - 5.2853, 6), round(lng + 0.1395, 6))
     return (lat, lng)
 

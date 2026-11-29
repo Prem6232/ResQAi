@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteDraft, listDrafts, saveDraft } from "@/lib/offline-storage";
 import { api } from "@/lib/api";
-import { mapConfig } from "@/config/map.config";
 import type { ReportDraft } from "@/types/report";
 import { useOnlineStatus } from "./useOnlineStatus";
 
@@ -9,6 +8,7 @@ export function useOfflineQueue() {
   const online = useOnlineStatus();
   const [drafts, setDrafts] = useState<ReportDraft[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const flushingRef = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -22,6 +22,7 @@ export function useOfflineQueue() {
 
     flushingRef.current = true;
     setSyncing(true);
+    setLastSyncError(null);
     let syncedCount = 0;
     try {
       for (const draft of queued) {
@@ -30,20 +31,31 @@ export function useOfflineQueue() {
             category: draft.category,
             text: draft.text || "Offline draft synced",
             location: draft.location ?? {
-              lat: mapConfig.campusCenter.lat,
-              lng: mapConfig.campusCenter.lng,
+              lat: 0,
+              lng: 0,
               source: "unknown",
             },
-            locationLabel: draft.locationLabel || "Bhopal Metro (offline sync)",
+            locationLabel:
+              draft.locationLabel ||
+              (draft.location ? "Bhopal Metro (offline sync)" : "LOCATION UNKNOWN — Call Citizen"),
             channel: draft.channel,
             idempotencyKey: draft.idempotencyKey,
             delivered: true,
             mediaAssetIds: draft.mediaAssetIds,
+            occurredAt: draft.occurredAt || draft.createdAt,
           });
           await deleteDraft(draft.idempotencyKey);
           syncedCount += 1;
-        } catch {
-          // Retain failed draft in IndexedDB for next retry
+        } catch (err) {
+          const status = (err as { response?: { status?: number } })?.response?.status;
+          // Non-retryable 4xx (excluding 401/408/429) cannot succeed on future flushes — drop & report.
+          if (typeof status === "number" && status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429) {
+            await deleteDraft(draft.idempotencyKey);
+            setLastSyncError(`Queued report rejected by server (HTTP ${status}) and removed from offline queue.`);
+          } else {
+            // Retain transient/network failure draft in IndexedDB for next retry
+            setLastSyncError("Offline queue sync paused due to network error; will retry automatically.");
+          }
         }
       }
       await refresh();
@@ -74,5 +86,5 @@ export function useOfflineQueue() {
     await refresh();
   };
 
-  return { drafts, enqueue, remove, refresh, flushDrafts, syncing, online };
+  return { drafts, enqueue, remove, refresh, flushDrafts, syncing, online, lastSyncError };
 }

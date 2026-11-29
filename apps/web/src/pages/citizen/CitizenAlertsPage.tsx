@@ -2,7 +2,7 @@ import { MobileHeader } from "@/components/common/Header";
 import { CampusBaseMap } from "@/components/maps/CampusBaseMap";
 import { CircleMarker, Popup } from "react-leaflet";
 import { api } from "@/lib/api";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import type { NearbyAlert } from "@/types/responder";
 import { StatusIndicator } from "@/components/common/StatusIndicator";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ export function CitizenAlertsPage() {
   const [alerts, setAlerts] = useState<NearbyAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const lastLiveEventIdRef = useRef<string | null>(null);
 
   const loadAlerts = useCallback(async () => {
     setError(null);
@@ -42,10 +43,16 @@ export function CitizenAlertsPage() {
   useEffect(() => {
     if (events.length === 0) return;
     const latest = events[0];
+    if (latest.id === lastLiveEventIdRef.current) return;
+    lastLiveEventIdRef.current = latest.id;
+
     if (
       latest.type === "report.received" ||
       latest.type === "report.cancelled" ||
-      latest.type === "incident.updated"
+      latest.type === "incident.updated" ||
+      latest.type === "alert.broadcast" ||
+      latest.type === "campus.evacuation" ||
+      latest.type === "incident.critical_alert"
     ) {
       void loadAlerts();
     }

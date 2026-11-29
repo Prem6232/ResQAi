@@ -20,9 +20,11 @@ export function useSubmitSOS() {
     }) => {
       const idempotencyKey = newId("idem");
       if (!online) {
+        const nowIso = new Date().toISOString();
         await enqueue({
           idempotencyKey,
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
+          occurredAt: nowIso,
           category: input.category,
           text: input.text,
           location: input.location,

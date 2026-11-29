@@ -21,8 +21,14 @@ export function ReportReceiptPage() {
     if (
       latest.type === "report.cancelled" ||
       latest.type === "incident.updated" ||
+      latest.type === "incident.merged" ||
+      latest.type === "incident.split" ||
       latest.type === "report.received" ||
-      latest.type === "ai.assessment.ready"
+      latest.type === "ai.assessment.ready" ||
+      latest.type === "assignment.offered" ||
+      latest.type === "assignment.updated" ||
+      latest.type === "assignment.expired" ||
+      latest.type === "assignment.failed"
     ) {
       void queryClient.invalidateQueries({ queryKey: ["citizen-report", id] });
       void queryClient.invalidateQueries({ queryKey: ["my-reports"] });
@@ -62,26 +68,35 @@ export function ReportReceiptPage() {
   if (!report) return <p>Report not found.</p>;
 
   const isCancelled = report.processingState === "cancelled" || Boolean(report.cancelledReason);
+  const currentStatus = isCancelled ? "cancelled" : (report.incidentStatus ?? "reported");
+  const statusNoteMap: Record<string, string> = {
+    reported: `AI status: ${report.processingState.replaceAll("_", " ")}`,
+    under_review: "Operator reviewing report",
+    confirmed: "Incident verified · awaiting responder dispatch",
+    assigned: "Responder unit assigned",
+    en_route: "Responder en route to your location",
+    on_scene: "Responder arrived on scene",
+    resolved: "Incident resolved",
+    closed: "Incident closed",
+    cancelled: report.cancelledReason || "Cancelled by citizen",
+  };
+  const timelineEvents = [
+    {
+      id: "e1",
+      incidentId: report.incidentId ?? report.id,
+      to: currentStatus,
+      at: report.createdAt,
+      actorRole: currentStatus === "reported" || currentStatus === "cancelled" ? "citizen" : "responder",
+      note: report.cancelledReason || statusNoteMap[currentStatus] || `Status: ${currentStatus.replaceAll("_", " ")}`,
+    },
+  ];
 
   return (
     <div className="space-y-4">
       <OwnReportReceipt report={report} />
       <div className="rounded-3xl bg-white p-5 shadow-card">
         <h2 className="mb-3 font-semibold">Timeline</h2>
-        <IncidentTimeline
-          events={[
-            {
-              id: "e1",
-              incidentId: report.incidentId ?? report.id,
-              to: isCancelled ? "cancelled" : "reported",
-              at: report.createdAt,
-              actorRole: "citizen",
-              note:
-                report.cancelledReason ||
-                `AI status: ${report.processingState.replaceAll("_", " ")}`,
-            },
-          ]}
-        />
+        <IncidentTimeline events={timelineEvents} />
         {!isCancelled ? (
           <div className="mt-4 space-y-2">
             <Button

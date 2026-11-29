@@ -422,11 +422,12 @@ def test_asgi_middleware_health_and_validation_contracts():
     try:
         with patch("app.api.v1.endpoints.health.aioredis.from_url", return_value=_FailingRedis()):
             code, hdrs, data = _asgi_request("GET", "/api/v1/health")
-        assert code == 200
+        assert code == 503
         assert "x-request-id" in hdrs
         assert hdrs["x-process-time"].endswith("ms")
         assert data["api"] == "online"
-        assert data["status"] == "degraded"  # Postgres/Redis offline accurately reported
+        assert data["database"] == "disconnected"
+        assert data["status"] == "degraded"  # Postgres/Redis offline accurately reported without leaking errors
 
         # Unauthenticated operator access blocked by JWT dependency
         unauth_code, _, unauth_body = _asgi_request("GET", "/api/v1/operator/incidents")

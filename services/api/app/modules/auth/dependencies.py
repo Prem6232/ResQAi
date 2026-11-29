@@ -33,7 +33,7 @@ async def get_current_user(
         raise UnauthorizedError(message="Invalid token type: access token required")
 
     jti = payload.get("jti")
-    if jti and await is_token_blacklisted(jti):
+    if jti and await is_token_blacklisted(jti, db=db):
         raise UnauthorizedError(message="Token has been revoked. Please log in again.")
 
     user_id = payload.get("sub")
