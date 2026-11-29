@@ -60,6 +60,10 @@ class Settings(BaseSettings):
 
     # Geospatial / Routing
     OSRM_BASE_URL: str = "https://router.project-osrm.org"
+    # Prefer main roads for responders (needs the ResQAi OSRM profile in infra/osrm).
+    OSRM_AVOID_NARROW_ROADS: bool = True
+    # Use the main-road route unless it is longer than shortest * ratio (+0.3 km).
+    OSRM_MAX_DETOUR_RATIO: float = 1.5
     NORMALIZE_LEGACY_SEED_COORDS: Union[bool, None] = None
 
     # Security / JWT
@@ -68,6 +72,9 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # 1 hour access token TTL
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     OPERATOR_INVITE_CODE: str = ""
+    BOOTSTRAP_ADMIN_EMAIL: str = ""
+    BOOTSTRAP_ADMIN_PASSWORD: str = ""
+    BOOTSTRAP_ADMIN_NAME: str = "Platform Administrator"
 
     # CORS (explicit allowlist in production; localhost regex added in development middleware)
     CORS_ORIGINS: Union[List[str], str] = [

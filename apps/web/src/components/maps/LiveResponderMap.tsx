@@ -356,7 +356,7 @@ export function LiveResponderMap({
     }
     let active = true;
     api
-      .fetchRoute({ lat: snappedLat, lng: snappedLng }, { lat: targetLat, lng: targetLng }, "foot")
+      .fetchRoute({ lat: snappedLat, lng: snappedLng }, { lat: targetLat, lng: targetLng }, "driving")
       .then((route) => {
         if (active) setOsrmRoute(route);
       });
@@ -619,7 +619,7 @@ export function LiveResponderMap({
           <span>
             Coords: {formatCoordinates(liveSelfPoint.lat, liveSelfPoint.lng)}
             {responderRoute
-              ? ` · ${responderRoute.source === "osrm_baseline" ? "OSRM path" : "Direct"} ${responderRoute.durationMinutes}m (${responderRoute.distanceKm} km)`
+              ? ` · ${responderRoute.source === "osrm_baseline" ? (responderRoute.avoidsNarrowRoads ? "Main-road route" : "Road route") : "Direct"} ${responderRoute.durationMinutes}m (${responderRoute.distanceKm} km)`
               : targetIncident?.location
                 ? ` · Target ${distanceKm ?? haversineDistanceKm(liveSelfPoint, targetIncident.location)} km`
                 : ""}

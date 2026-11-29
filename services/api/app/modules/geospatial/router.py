@@ -21,19 +21,20 @@ class RoutePathResponse(BaseModel):
     source: str
     liveTraffic: bool = False
     guaranteedSafe: bool = False
+    avoidsNarrowRoads: bool = False
 
 
 @geospatial_router.get(
     "/routing/route",
     response_model=RoutePathResponse,
-    summary="Calculate campus/road route path via OSRM with straight-line fallback",
+    summary="Calculate responder road route via OSRM (main roads preferred) with straight-line fallback",
 )
 async def get_route_path(
     from_lat: float = Query(..., ge=-90.0, le=90.0),
     from_lng: float = Query(..., ge=-180.0, le=180.0),
     to_lat: float = Query(..., ge=-90.0, le=90.0),
     to_lng: float = Query(..., ge=-180.0, le=180.0),
-    profile: Literal["foot", "driving", "bike"] = Query(default="foot"),
+    profile: Literal["foot", "driving", "bike"] = Query(default="driving"),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Proxy OSRM route path geometry so responders see campus walkway/road routing."""

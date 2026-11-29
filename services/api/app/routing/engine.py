@@ -48,12 +48,63 @@ class OSRMProvider:
     Open Source Routing Machine (OSRM) driving / foot profile client.
     Falls back gracefully to StraightLineProvider on timeout or connection error.
     """
-    def __init__(self, base_url: Optional[str] = None):
+    def __init__(
+        self,
+        base_url: Optional[str] = None,
+        avoid_narrow: Optional[bool] = None,
+        max_detour_ratio: Optional[float] = None,
+    ):
+        from app.core.config import settings
+
         self.base_url = (base_url or "").rstrip("/")
+        self.avoid_narrow = (
+            bool(getattr(settings, "OSRM_AVOID_NARROW_ROADS", True)) if avoid_narrow is None else avoid_narrow
+        )
+        self.max_detour_ratio = float(
+            getattr(settings, "OSRM_MAX_DETOUR_RATIO", 1.5) if max_detour_ratio is None else max_detour_ratio
+        )
 
     async def calculate(self, lat1: float, lng1: float, lat2: float, lng2: float) -> Tuple[float, int]:
         path = await self.calculate_path(lat1, lng1, lat2, lng2, profile="driving")
         return float(path["distanceKm"]), int(path["durationMinutes"])
+
+    async def _fetch(
+        self,
+        client: Any,
+        profile: str,
+        lat1: float,
+        lng1: float,
+        lat2: float,
+        lng2: float,
+        exclude: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Single OSRM route request. Returns a route dict, or None on NoRoute / error / bad response."""
+        url = (
+            f"{self.base_url}/route/v1/{profile}/"
+            f"{lng1},{lat1};{lng2},{lat2}?overview=full&geometries=geojson"
+        )
+        if exclude:
+            url += f"&exclude={exclude}"
+        resp = await client.get(url)
+        if resp.status_code != 200:
+            return None
+        routes = resp.json().get("routes", [])
+        if not routes:
+            return None
+        primary = routes[0]
+        raw_coords: List[List[float]] = primary.get("geometry", {}).get("coordinates") or []
+        lat_lng_coords = [[float(pt[1]), float(pt[0])] for pt in raw_coords if len(pt) >= 2]
+        if len(lat_lng_coords) < 2:
+            return None
+        return {
+            "coordinates": lat_lng_coords,
+            "distanceKm": round(float(primary.get("distance", 0.0)) / 1000.0, 2),
+            "durationMinutes": max(1, round(float(primary.get("duration", 0.0)) / 60.0)),
+            "source": "osrm_baseline",
+            "liveTraffic": False,
+            "guaranteedSafe": False,
+            "avoidsNarrowRoads": exclude == "narrow",
+        }
 
     async def calculate_path(
         self,
@@ -61,40 +112,43 @@ class OSRMProvider:
         lng1: float,
         lat2: float,
         lng2: float,
-        profile: str = "foot",
+        profile: str = "driving",
     ) -> Dict[str, Any]:
+        """
+        Road route for emergency vehicles.
+
+        1. Fetch the plain shortest road route.
+        2. If narrow-road avoidance is on, also fetch a route with ``exclude=narrow``
+           (needs the ResQAi responder profile, see infra/osrm). Use it unless it is
+           more than ``max_detour_ratio`` times longer than the shortest route.
+        3. Any failure degrades to the shortest route, then to straight line.
+        """
         if not self.base_url:
             return StraightLineProvider.calculate_path(lat1, lng1, lat2, lng2)
 
-        safe_profile = profile if profile in ("foot", "driving", "bike") else "foot"
+        # Responders are vehicles. A foot/bike path would send them down lanes they cannot drive.
+        safe_profile = "driving"
         try:
             import httpx
-            url = (
-                f"{self.base_url}/route/v1/{safe_profile}/"
-                f"{lng1},{lat1};{lng2},{lat2}?overview=full&geometries=geojson"
-            )
+
             async with httpx.AsyncClient(timeout=2.5) as client:
-                resp = await client.get(url)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    routes = data.get("routes", [])
-                    if routes:
-                        primary = routes[0]
-                        raw_coords: List[List[float]] = (
-                            primary.get("geometry", {}).get("coordinates") or []
-                        )
-                        lat_lng_coords = [[float(pt[1]), float(pt[0])] for pt in raw_coords if len(pt) >= 2]
-                        if len(lat_lng_coords) >= 2:
-                            dist_km = round(float(primary.get("distance", 0.0)) / 1000.0, 2)
-                            eta_minutes = max(1, round(float(primary.get("duration", 0.0)) / 60.0))
-                            return {
-                                "coordinates": lat_lng_coords,
-                                "distanceKm": dist_km,
-                                "durationMinutes": eta_minutes,
-                                "source": "osrm_baseline",
-                                "liveTraffic": False,
-                                "guaranteedSafe": False,
-                            }
+                shortest = await self._fetch(client, safe_profile, lat1, lng1, lat2, lng2)
+                if shortest is None:
+                    return StraightLineProvider.calculate_path(lat1, lng1, lat2, lng2)
+                if not self.avoid_narrow:
+                    return shortest
+                try:
+                    main_roads = await self._fetch(
+                        client, safe_profile, lat1, lng1, lat2, lng2, exclude="narrow"
+                    )
+                except Exception as e:
+                    logger.info(f"OSRM exclude=narrow unavailable ({e}); using shortest route.")
+                    main_roads = None
+                if main_roads is not None:
+                    limit_km = shortest["distanceKm"] * self.max_detour_ratio + 0.3
+                    if main_roads["distanceKm"] <= limit_km:
+                        return main_roads
+                return shortest
         except Exception as e:
             logger.warning(f"OSRM route lookup failed: {e}. Falling back to StraightLineProvider.")
 

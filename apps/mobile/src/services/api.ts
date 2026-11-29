@@ -934,16 +934,22 @@ export const mobileApi = {
 
   async getWalkwayRoute(from: GeoPoint, to: GeoPoint): Promise<{ distanceKm: number; durationMinutes: number; coordinates: Array<[number, number]> }> {
     try {
-      const url = `/routing/route?from_lat=${from.lat}&from_lng=${from.lng}&to_lat=${to.lat}&to_lng=${to.lng}&profile=foot`;
+      const url = `/routing/route?from_lat=${from.lat}&from_lng=${from.lng}&to_lat=${to.lat}&to_lng=${to.lng}&profile=driving`;
       return await this.request<any>(url);
     } catch {
-      // Direct straight line fallback if routing engine is unreachable
+      // Honest straight-line estimate (25 km/h) if the routing engine is unreachable
+      const R = 6371;
+      const dLat = ((to.lat - from.lat) * Math.PI) / 180;
+      const dLng = ((to.lng - from.lng) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos((from.lat * Math.PI) / 180) * Math.cos((to.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+      const km = Math.round(2 * R * Math.asin(Math.sqrt(a)) * 100) / 100;
       return {
-        distanceKm: 0.25,
-        durationMinutes: 3,
+        distanceKm: km,
+        durationMinutes: Math.max(1, Math.round((km / 25) * 60)),
         coordinates: [
           [from.lat, from.lng],
-          [(from.lat + to.lat) / 2, from.lng],
           [to.lat, to.lng],
         ],
       };

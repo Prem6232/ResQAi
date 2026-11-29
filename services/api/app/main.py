@@ -107,10 +107,54 @@ def _assert_secure_production_config() -> None:
             raise RuntimeError(msg)
 
 
+async def _ensure_bootstrap_admin() -> None:
+    """Create the initial administrator from BOOTSTRAP_ADMIN_EMAIL/PASSWORD when set and absent."""
+    admin_email = (settings.BOOTSTRAP_ADMIN_EMAIL or "").strip().lower()
+    admin_password = (settings.BOOTSTRAP_ADMIN_PASSWORD or "").strip()
+    admin_name = (settings.BOOTSTRAP_ADMIN_NAME or "Platform Administrator").strip()
+    if not admin_email or not admin_password:
+        return
+    if len(admin_password) < 8:
+        _main_logger.error("BOOTSTRAP_ADMIN_PASSWORD ignored because it is shorter than 8 characters.")
+        return
+
+    from sqlalchemy import select
+    from app.core.database import AsyncSessionLocal
+    from app.core.security import get_password_hash
+    from app.models.entities import AuditLog, User
+
+    async with AsyncSessionLocal() as db:
+        existing = (await db.execute(select(User).where(User.email == admin_email))).scalar_one_or_none()
+        if existing:
+            return
+        admin_user = User(
+            email=admin_email,
+            hashed_password=get_password_hash(admin_password),
+            full_name=admin_name,
+            role="admin",
+            is_active=True,
+        )
+        db.add(admin_user)
+        await db.flush()
+        db.add(
+            AuditLog(
+                user_id=admin_user.id,
+                actor_email=admin_email,
+                action="BOOTSTRAP_ADMIN_CREATED",
+                target_entity="User",
+                target_id=str(admin_user.id),
+                details={"email": admin_email},
+            )
+        )
+        await db.commit()
+        _main_logger.info("Bootstrapped initial administrator '%s'.", admin_email)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     _assert_secure_production_config()
     await _assert_no_demo_credentials_in_production()
+    await _ensure_bootstrap_admin()
     readiness = check_ai_readiness()
     if settings.AI_ADAPTER_MODE != "mock" and not readiness["ai_ready"]:
         missing = [k for k, v in readiness["pipelines"].items() if not v["ready"]]

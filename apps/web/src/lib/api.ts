@@ -939,7 +939,7 @@ export const api = {
   async fetchRoute(
     from: Pick<GeoPoint, "lat" | "lng">,
     to: Pick<GeoPoint, "lat" | "lng">,
-    profile: "foot" | "driving" | "bike" = "foot"
+    profile: "foot" | "driving" | "bike" = "driving"
   ): Promise<RoutePath> {
     try {
       const res = await http.get("/routing/route", {
@@ -960,6 +960,7 @@ export const api = {
           source: (d.source as RoutePath["source"]) || "osrm_baseline",
           liveTraffic: false,
           guaranteedSafe: false,
+          avoidsNarrowRoads: Boolean(d.avoidsNarrowRoads),
         };
       }
     } catch {
