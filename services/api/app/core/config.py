@@ -3,6 +3,11 @@ from pydantic import field_validator
 from typing import List, Any, Optional, Union, Dict, Tuple
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import json
+import uuid
+
+
+def _unique_prepared_stmt_name() -> str:
+    return f"__asyncpg_{uuid.uuid4().hex}__"
 
 
 def is_cloud_pooler_url(raw_url: str) -> bool:
@@ -18,6 +23,11 @@ def normalize_asyncpg_url_and_connect_args(raw_url: str) -> Tuple[str, Dict[str,
     Prepare DATABASE_URL for SQLAlchemy asyncpg on both local Docker and cloud
     providers (Neon / Supabase / Render) by translating psycopg-style URL params
     (sslmode, channel_binding) into asyncpg connect_args.
+
+    For Supabase Supavisor hosts (`*.pooler.supabase.*:5432`, which enforce a strict
+    15-client session cap), automatically promote to Supavisor Transaction Mode (:6543)
+    with prepared statement caching disabled so zero-downtime deploys never deadlock on
+    EMAXCONNSESSION.
     """
     parsed = urlparse(raw_url)
     query_items = dict(parse_qsl(parsed.query, keep_blank_values=True))
@@ -25,11 +35,20 @@ def normalize_asyncpg_url_and_connect_args(raw_url: str) -> Tuple[str, Dict[str,
     ssl_param = (query_items.pop("ssl", "") or "").lower()
     query_items.pop("channel_binding", None)
 
+    hostname = (parsed.hostname or "").lower()
+    netloc = parsed.netloc
+    effective_port = parsed.port
+    if "pooler.supabase." in hostname and effective_port in (None, 5432):
+        auth_part, sep, _ = netloc.rpartition("@")
+        bracketed_host = f"[{parsed.hostname}]" if ":" in (parsed.hostname or "") else (parsed.hostname or "")
+        new_host_port = f"{bracketed_host}:6543"
+        netloc = f"{auth_part}{sep}{new_host_port}" if sep else new_host_port
+        effective_port = 6543
+
     clean_query = urlencode(query_items)
-    clean_url = urlunparse(parsed._replace(query=clean_query))
+    clean_url = urlunparse(parsed._replace(netloc=netloc, query=clean_query))
 
     connect_args: Dict[str, Any] = {}
-    hostname = (parsed.hostname or "").lower()
     is_cloud_pg = any(
         suffix in hostname for suffix in (".neon.tech", ".supabase.co", ".supabase.com", ".render.com")
     )
@@ -38,9 +57,11 @@ def normalize_asyncpg_url_and_connect_args(raw_url: str) -> Tuple[str, Dict[str,
     ):
         connect_args["ssl"] = "require"
 
-    # Transaction poolers (e.g. Supabase :6543 or Neon -pooler) fail on prepared statements unless cached size is 0
-    if parsed.port == 6543 or "pooler" in hostname:
+    # Transaction poolers (e.g. Supabase :6543 or Neon -pooler) fail on prepared statements unless disabled
+    if effective_port == 6543 or "pooler" in hostname:
         connect_args["statement_cache_size"] = 0
+        connect_args["prepared_statement_cache_size"] = 0
+        connect_args["prepared_statement_name_func"] = _unique_prepared_stmt_name
 
     return clean_url, connect_args
 
