@@ -19,12 +19,15 @@ interface ResponderActiveNavScreenProps {
   onMarkEnRoute?: () => void;
   onMarkArrived: () => void;
   onMarkCompleted?: () => void;
+  onGoToFeed?: () => void;
   currentLocation?: GeoPoint;
   unitCode?: string;
   unitName?: string;
 }
 
-const mapJobStatus = (status?: string): "accepted" | "en_route" | "arrived" | "completed" => {
+const mapJobStatus = (status?: string): "idle" | "offered" | "accepted" | "en_route" | "arrived" | "completed" => {
+  if (!status) return "idle";
+  if (status === "offered") return "offered";
   if (status === "arrived") return "arrived";
   if (status === "en_route") return "en_route";
   if (status === "completed") return "completed";
@@ -36,11 +39,12 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
   onMarkEnRoute,
   onMarkArrived,
   onMarkCompleted,
+  onGoToFeed,
   currentLocation,
   unitCode = "F-2",
   unitName = "Unit F-2",
 }) => {
-  const [currentStatus, setCurrentStatus] = useState<"accepted" | "en_route" | "arrived" | "completed">(
+  const [currentStatus, setCurrentStatus] = useState<"idle" | "offered" | "accepted" | "en_route" | "arrived" | "completed">(
     mapJobStatus(activeJob?.status)
   );
   const [notesModalVisible, setNotesModalVisible] = useState(false);
@@ -123,17 +127,19 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
     }
   };
 
-  const targetIncidentPoint: MapIncidentMarker = {
-    id: activeJob?.id || "inc-active",
-    title: activeJob?.title || "Active Emergency Incident",
-    category: activeJob?.category || "fire_smoke",
-    urgency: activeJob?.urgency || "critical",
-    lat: activeJob?.location?.lat || 23.2625,
-    lng: activeJob?.location?.lng || 77.4140,
-    locationLabel: activeJob?.locationLabel || "VIP Road · Bhopal Lakefront",
-    distanceLabel: activeJob?.distance || "0.4 km",
-    tone: "active",
-  };
+  const targetIncidentPoint: MapIncidentMarker | null = activeJob
+    ? {
+        id: activeJob.id,
+        title: activeJob.title || "Assigned Incident",
+        category: activeJob.category || "hazard",
+        urgency: activeJob.urgency || "high",
+        lat: activeJob.location?.lat ?? currentLocation?.lat ?? 23.2599,
+        lng: activeJob.location?.lng ?? currentLocation?.lng ?? 77.4126,
+        locationLabel: activeJob.locationLabel || "Incident Perimeter",
+        distanceLabel: activeJob.distance || "",
+        tone: "active",
+      }
+    : null;
 
   const responderPoint: MapResponderMarker = {
     id: `resp-${unitCode.toLowerCase()}`,
@@ -150,24 +156,28 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
       <View
         style={[
           styles.statusStrip,
+          (!activeJob || currentStatus === "completed") && styles.statusStripCompleted,
           currentStatus === "arrived" && styles.statusStripArrived,
-          currentStatus === "completed" && styles.statusStripCompleted,
         ]}
       >
         <Text
           style={[
             styles.statusStripText,
+            (!activeJob || currentStatus === "completed") && styles.statusStripTextCompleted,
             currentStatus === "arrived" && styles.statusStripTextArrived,
-            currentStatus === "completed" && styles.statusStripTextCompleted,
           ]}
         >
-          {currentStatus === "completed"
+          {!activeJob
+            ? "STANDBY · NO ACTIVE DISPATCH"
+            : currentStatus === "offered"
+            ? "PENDING DISPATCH OFFER · ACCEPT ON FEED"
+            : currentStatus === "completed"
             ? "MISSION COMPLETED · SCENE SECURED"
             : currentStatus === "arrived"
             ? "STATUS: ON SCENE · TELEMETRY ACTIVE"
             : currentStatus === "accepted"
-            ? `DISPATCH ACCEPTED · DEPLOY TO ${(targetIncidentPoint.locationLabel || "TARGET LOCATION").toUpperCase()}`
-            : `EN ROUTE TO ${(targetIncidentPoint.locationLabel || "TARGET LOCATION").toUpperCase()}`}
+            ? `DISPATCH ACCEPTED · DEPLOY TO ${(targetIncidentPoint?.locationLabel || "TARGET LOCATION").toUpperCase()}`
+            : `EN ROUTE TO ${(targetIncidentPoint?.locationLabel || "TARGET LOCATION").toUpperCase()}`}
         </Text>
       </View>
 
@@ -175,23 +185,31 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
       <View style={styles.guidanceBanner}>
         <View style={styles.arrowIconBox}>
           <Feather
-            name={currentStatus === "arrived" ? "check-circle" : "corner-up-left"}
+            name={!activeJob ? "radio" : currentStatus === "arrived" ? "check-circle" : "corner-up-left"}
             size={22}
             color="#FFFFFF"
           />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.guidanceText}>
-            {currentStatus === "completed"
+            {!activeJob
+              ? "No Active Mission"
+              : currentStatus === "offered"
+              ? "Incoming Dispatch Offer"
+              : currentStatus === "completed"
               ? "Mission finalized"
               : currentStatus === "arrived"
               ? "Arrived at target location"
               : currentStatus === "accepted"
-              ? `Ready to deploy toward ${targetIncidentPoint.locationLabel}`
-              : `Proceed to ${targetIncidentPoint.locationLabel}`}
+              ? `Ready to deploy toward ${targetIncidentPoint?.locationLabel || "incident"}`
+              : `Proceed to ${targetIncidentPoint?.locationLabel || "incident"}`}
           </Text>
           <Text style={styles.guidanceSub}>
-            {currentStatus === "en_route"
+            {!activeJob
+              ? "Accept an incoming offer from Feed to begin route navigation"
+              : currentStatus === "offered"
+              ? "Review and accept the offer in the Feed tab"
+              : currentStatus === "en_route"
               ? "Follow fastest Bhopal dispatch corridor"
               : currentStatus === "accepted"
               ? "Tap Start En Route before departing"
@@ -200,7 +218,11 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
         </View>
         <View style={styles.etaBadge}>
           <Text style={styles.etaBadgeVal}>
-            {currentStatus === "arrived" ? "0m" : activeJob?.eta || "3 min"}
+            {!activeJob
+              ? "Standby"
+              : currentStatus === "arrived"
+              ? "0m"
+              : activeJob.eta || "En route"}
           </Text>
         </View>
       </View>
@@ -209,10 +231,10 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
       <View style={styles.mapArea}>
         <TacticalCampusMap
           height={320}
-          showRoute={currentStatus === "en_route"}
+          showRoute={Boolean(activeJob && currentStatus === "en_route")}
           selfPoint={{ lat: responderPoint.lat, lng: responderPoint.lng }}
           targetIncident={targetIncidentPoint}
-          incidents={[targetIncidentPoint]}
+          incidents={targetIncidentPoint ? [targetIncidentPoint] : []}
           responders={[responderPoint]}
         />
       </View>
@@ -222,10 +244,12 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
         <View style={styles.sheetHeader}>
           <View style={{ flex: 1 }}>
             <Text style={styles.sheetTitle} numberOfLines={1}>
-              {targetIncidentPoint.title}
+              {targetIncidentPoint ? targetIncidentPoint.title : "No Active Dispatch"}
             </Text>
             <Text style={styles.sheetMeta}>
-              {targetIncidentPoint.locationLabel} · {activeJob?.distance || "350 m away"}
+              {targetIncidentPoint
+                ? `${targetIncidentPoint.locationLabel}${activeJob?.distance ? ` · ${activeJob.distance}` : ""}`
+                : "Awaiting operator assignment on Feed"}
             </Text>
           </View>
           <View style={styles.liveTag}>
@@ -236,15 +260,19 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
 
         <TouchableOpacity
           activeOpacity={0.85}
-          onPress={handleArrived}
+          onPress={!activeJob || currentStatus === "offered" ? onGoToFeed : handleArrived}
           style={[
             styles.actionBtn,
+            (!activeJob || currentStatus === "completed") && styles.actionBtnCompleted,
             currentStatus === "arrived" && styles.actionBtnArrived,
-            currentStatus === "completed" && styles.actionBtnCompleted,
           ]}
         >
           <Text style={styles.actionBtnText}>
-            {currentStatus === "completed"
+            {!activeJob
+              ? "View Dispatch Feed"
+              : currentStatus === "offered"
+              ? "Review Offer on Feed"
+              : currentStatus === "completed"
               ? "✓ Mission Finalized"
               : currentStatus === "arrived"
               ? "✓ Complete Mission & Close Incident"
@@ -254,23 +282,25 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
           </Text>
         </TouchableOpacity>
 
-        <View style={styles.secondaryActionsRow}>
-          <TouchableOpacity
-            style={styles.secBtn}
-            onPress={() => setNotesModalVisible(true)}
-          >
-            <Feather name="edit-3" size={14} color="#475569" style={{ marginRight: 6 }} />
-            <Text style={styles.secBtnText}>Add Field Notes</Text>
-          </TouchableOpacity>
+        {activeJob ? (
+          <View style={styles.secondaryActionsRow}>
+            <TouchableOpacity
+              style={styles.secBtn}
+              onPress={() => setNotesModalVisible(true)}
+            >
+              <Feather name="edit-3" size={14} color="#475569" style={{ marginRight: 6 }} />
+              <Text style={styles.secBtnText}>Add Field Notes</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.secBtn}
-            onPress={() => setDetailsModalVisible(true)}
-          >
-            <Feather name="info" size={14} color="#475569" style={{ marginRight: 6 }} />
-            <Text style={styles.secBtnText}>AI Briefing</Text>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={styles.secBtn}
+              onPress={() => setDetailsModalVisible(true)}
+            >
+              <Feather name="info" size={14} color="#475569" style={{ marginRight: 6 }} />
+              <Text style={styles.secBtnText}>AI Briefing</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
       </View>
 
       {/* Field Notes Modal */}
@@ -328,19 +358,21 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
             </View>
             <Text style={styles.briefingItem}>
               <Text style={styles.briefingLabel}>Category: </Text>
-              {targetIncidentPoint.category.replace("_", " ").toUpperCase()}
+              {(targetIncidentPoint?.category || "hazard").replace("_", " ").toUpperCase()}
             </Text>
             <Text style={styles.briefingItem}>
               <Text style={styles.briefingLabel}>Urgency: </Text>
-              {targetIncidentPoint.urgency?.toUpperCase() || "CRITICAL"}
+              {targetIncidentPoint?.urgency?.toUpperCase() || "HIGH"}
             </Text>
             <Text style={styles.briefingItem}>
               <Text style={styles.briefingLabel}>Location: </Text>
-              {targetIncidentPoint.locationLabel}
+              {targetIncidentPoint?.locationLabel || "Standby"}
             </Text>
             <Text style={styles.briefingItem}>
               <Text style={styles.briefingLabel}>Telemetry: </Text>
-              {targetIncidentPoint.lat.toFixed(5)}, {targetIncidentPoint.lng.toFixed(5)}
+              {targetIncidentPoint
+                ? `${targetIncidentPoint.lat.toFixed(5)}, ${targetIncidentPoint.lng.toFixed(5)}`
+                : "No active target"}
             </Text>
             <Text style={styles.briefingItem}>
               <Text style={styles.briefingLabel}>AI Findings: </Text>

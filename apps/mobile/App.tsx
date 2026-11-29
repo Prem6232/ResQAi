@@ -591,6 +591,7 @@ export default function App() {
               onMarkEnRoute={handleMarkEnRoute}
               onMarkArrived={handleMarkArrived}
               onMarkCompleted={handleMarkCompleted}
+              onGoToFeed={() => setResponderTab("feed")}
               unitCode={responderProfile.unitCode}
               unitName={responderProfile.unitName}
             />

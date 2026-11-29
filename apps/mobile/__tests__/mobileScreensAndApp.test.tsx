@@ -607,4 +607,27 @@ describe("Mobile UI Screens & App Integration Tests", () => {
     await fireEvent.press(screen.getByText("Preferences"));
     expect(screen.getByText("Background Push Notifications")).toBeTruthy();
   });
+
+  it("shows honest standby state on ResponderActiveNavScreen when no active dispatch offer exists", async () => {
+    const { ResponderActiveNavScreen } = require("../src/screens/responder/ResponderActiveNavScreen");
+    const onGoToFeed = jest.fn();
+
+    await render(
+      <ResponderActiveNavScreen
+        activeJob={null}
+        onMarkArrived={jest.fn()}
+        onGoToFeed={onGoToFeed}
+        unitCode="AMB-04"
+        unitName="Yuvraj"
+      />
+    );
+
+    expect(screen.getByText("STANDBY · NO ACTIVE DISPATCH")).toBeTruthy();
+    expect(screen.getByText("No Active Mission")).toBeTruthy();
+    expect(screen.queryByText(/VIP Road/)).toBeNull();
+    expect(screen.queryByText("Active Emergency Incident")).toBeNull();
+
+    await fireEvent.press(screen.getByText("View Dispatch Feed"));
+    expect(onGoToFeed).toHaveBeenCalledTimes(1);
+  });
 });
