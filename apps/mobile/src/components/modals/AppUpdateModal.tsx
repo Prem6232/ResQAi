@@ -74,10 +74,14 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
               {installing ? (
                 <View style={styles.loadingRow}>
                   <ActivityIndicator size="small" color="#FFFFFF" />
-                  <Text style={styles.updateText}>Integrating...</Text>
+                  <Text style={styles.updateText}>
+                    {isOta ? "Integrating..." : "Opening Link..."}
+                  </Text>
                 </View>
               ) : (
-                <Text style={styles.updateText}>Update Now</Text>
+                <Text style={styles.updateText}>
+                  {isOta ? "Update Now" : "Download APK"}
+                </Text>
               )}
             </TouchableOpacity>
           </View>

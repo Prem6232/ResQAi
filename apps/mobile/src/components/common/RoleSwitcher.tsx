@@ -13,7 +13,7 @@ import { Role, UserProfile } from "../../types";
 interface RoleSwitcherModalProps {
   visible: boolean;
   currentRole: Role;
-  onSelectRole: (role: Role) => void;
+  onSelectRole?: (role: Role) => void;
   onClose: () => void;
   onLogout?: () => void;
   currentUser?: UserProfile | null;
@@ -22,46 +22,21 @@ interface RoleSwitcherModalProps {
 export const RoleSwitcherModal: React.FC<RoleSwitcherModalProps> = ({
   visible,
   currentRole,
-  onSelectRole,
   onClose,
   onLogout,
   currentUser,
 }) => {
-  const roles: Array<{
-    id: Role;
-    title: string;
-    description: string;
-    icon: any;
-    color: string;
-    bg: string;
-  }> = [
-    {
-      id: "citizen",
-      title: "Citizen App",
-      description: "Emergency SOS beacon, 6 incident categories, nearby alerts & trusted contacts.",
-      icon: "account-alert",
-      color: COLORS.sosPrimary,
-      bg: "#FFE4E6",
-    },
-    {
-      id: "responder",
-      title: "First Responder App",
-      description: "On-Duty toggle, 90s dispatch offers, active turn-by-turn navigation & status.",
-      icon: "truck-fast",
-      color: COLORS.dutyPrimary,
-      bg: "#DCFCE7",
-    },
-  ];
+  const isResponder = currentRole === "responder";
 
   return (
-    <Modal visible={visible} animationType="fade" transparent>
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.content}>
           <View style={styles.header}>
             <View>
-              <Text style={styles.title}>Switch App Role</Text>
+              <Text style={styles.title}>Account Session</Text>
               <Text style={styles.subtitle}>
-                Toggle between Citizen and First Responder mode
+                Role switching is locked — sign out to log in with another role
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
@@ -69,42 +44,37 @@ export const RoleSwitcherModal: React.FC<RoleSwitcherModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <View style={styles.roleList}>
-            {roles.map((r) => {
-              const isSelected = currentRole === r.id;
-              return (
-                <TouchableOpacity
-                  key={r.id}
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    onSelectRole(r.id);
-                    onClose();
-                  }}
-                  style={[
-                    styles.roleCard,
-                    isSelected && styles.roleCardSelected,
-                  ]}
-                >
-                  <View style={[styles.iconBox, { backgroundColor: r.bg }]}>
-                    <MaterialCommunityIcons
-                      name={r.icon}
-                      size={24}
-                      color={r.color}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.roleTitle}>{r.title}</Text>
-                    <Text style={styles.roleDesc}>{r.description}</Text>
-                  </View>
-                  {isSelected && (
-                    <Feather name="check" size={18} color={COLORS.brandBlue} />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
+          <View
+            style={[
+              styles.roleCard,
+              isResponder ? styles.responderCard : styles.citizenCard,
+            ]}
+          >
+            <View
+              style={[
+                styles.iconBox,
+                { backgroundColor: isResponder ? "#DCFCE7" : "#FFE4E6" },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name={isResponder ? "truck-fast" : "account-alert"}
+                size={24}
+                color={isResponder ? COLORS.dutyPrimary : COLORS.sosPrimary}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.roleTitle}>
+                {isResponder ? "First Responder Account" : "Citizen Account"}
+              </Text>
+              <Text style={styles.roleDesc}>
+                {isResponder
+                  ? "Active responder workspace locked to your verified credentials."
+                  : "Active citizen workspace locked to your verified credentials."}
+              </Text>
+            </View>
+            <Feather name="lock" size={16} color={COLORS.textSecondary} />
           </View>
 
-          {/* User Account Info & Logout */}
           {currentUser && (
             <View style={styles.userSection}>
               <View style={styles.userInfoCol}>
@@ -124,7 +94,7 @@ export const RoleSwitcherModal: React.FC<RoleSwitcherModalProps> = ({
               }}
             >
               <Feather name="log-out" size={16} color="#E11D48" />
-              <Text style={styles.logoutBtnText}>Sign Out / Switch Account</Text>
+              <Text style={styles.logoutBtnText}>Sign Out</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -165,25 +135,25 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.textSecondary,
     marginTop: 2,
+    paddingRight: 12,
   },
   closeBtn: {
     padding: 4,
-  },
-  roleList: {
-    gap: 12,
   },
   roleCard: {
     flexDirection: "row",
     alignItems: "center",
     padding: 14,
     borderRadius: 16,
-    backgroundColor: COLORS.background,
     borderWidth: 1.5,
-    borderColor: COLORS.border,
   },
-  roleCardSelected: {
-    borderColor: COLORS.brandBlue,
-    backgroundColor: "#F0F9FF",
+  citizenCard: {
+    borderColor: "#FECDD3",
+    backgroundColor: "#FFF1F2",
+  },
+  responderCard: {
+    borderColor: "#A7F3D0",
+    backgroundColor: "#ECFDF5",
   },
   iconBox: {
     width: 44,

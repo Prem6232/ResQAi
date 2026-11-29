@@ -3,7 +3,10 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Modal,
+  PermissionsAndroid,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -216,9 +219,29 @@ export const ReportWizardModal: React.FC<ReportWizardModalProps> = ({
     }
 
     try {
+      let granted = false;
       const perm = await requestRecordingPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert("Microphone permission", "Please enable microphone access to send a voice note.");
+      granted = Boolean(perm?.granted);
+
+      if (!granted && Platform.OS === "android" && PermissionsAndroid.PERMISSIONS.RECORD_AUDIO) {
+        const nativeRes = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
+          title: "Microphone Permission",
+          message: "ResQAI needs microphone access so you can send emergency voice notes.",
+          buttonPositive: "Allow",
+          buttonNegative: "Cancel",
+        });
+        granted = nativeRes === PermissionsAndroid.RESULTS.GRANTED;
+      }
+
+      if (!granted) {
+        Alert.alert(
+          "Microphone permission",
+          "Please enable microphone access in Settings to send a voice note.",
+          [
+            { text: "Cancel", style: "cancel" },
+            { text: "Open Settings", onPress: () => void Linking.openSettings() },
+          ]
+        );
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -232,6 +255,7 @@ export const ReportWizardModal: React.FC<ReportWizardModalProps> = ({
     } catch (e) {
       console.warn("Voice recording start error:", e);
       setRecording(false);
+      Alert.alert("Voice Recording Unavailable", "Could not start microphone recording. Check app microphone permission in Settings.");
     }
   };
 

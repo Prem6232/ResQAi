@@ -69,6 +69,8 @@ jobs:
         run: ./gradlew assembleRelease --no-daemon --no-parallel --max-workers=2 --stacktrace
 
       - name: Prepare APK Artifacts
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           mkdir -p release-artifacts
           APK_PATH=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
@@ -76,6 +78,17 @@ jobs:
             echo "Found APK at $APK_PATH"
             cp "$APK_PATH" release-artifacts/ResQAi-mobile.apk
             cp "$APK_PATH" release-artifacts/app-release.apk
+            node -e "
+              const fs = require('fs');
+              const app = JSON.parse(fs.readFileSync('apps/mobile/app.json', 'utf8')).expo;
+              const notes = (process.env.COMMIT_MSG || '').trim() || 'Native Android update available. Tap Download APK to install.';
+              fs.writeFileSync('release-artifacts/apk-version.json', JSON.stringify({
+                runtimeVersion: String(app.runtimeVersion || app.version),
+                versionName: String(app.version),
+                releaseNotes: notes,
+                publishedAt: new Date().toISOString()
+              }, null, 2));
+            "
             ls -lh release-artifacts
           else
             echo "Error: No APK file found in build outputs!"
@@ -116,5 +129,6 @@ jobs:
           files: |
             release-artifacts/ResQAi-mobile.apk
             release-artifacts/app-release.apk
+            release-artifacts/apk-version.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

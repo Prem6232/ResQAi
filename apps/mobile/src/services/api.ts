@@ -1,5 +1,10 @@
 import { API_BASE_URL } from "../config/api";
 import {
+  clearPersistedSession,
+  loadPersistedSession,
+  savePersistedSession,
+} from "./sessionStorage";
+import {
   CitizenReport,
   NearbyAlert,
   TrustedContact,
@@ -104,6 +109,14 @@ export const mobileApi = {
         }
         currentAccessToken = nextAccess;
         currentRefreshToken = data.refresh_token || data.refreshToken || tokenToUse;
+        if (currentUser) {
+          void savePersistedSession({
+            accessToken: currentAccessToken,
+            refreshToken: currentRefreshToken,
+            role: currentRole,
+            user: currentUser,
+          });
+        }
         return nextAccess;
       } finally {
         clearTimeout(timeout);
@@ -249,6 +262,13 @@ export const mobileApi = {
       campusName: rawUser.campus_name || rawUser.campusName || "Bhopal Emergency Zone",
     };
 
+    await savePersistedSession({
+      accessToken: token,
+      refreshToken: refresh,
+      role: parsedRole,
+      user: currentUser,
+    });
+
     notifyConnection(true);
     return { accessToken: token, user: currentUser };
   },
@@ -295,8 +315,9 @@ export const mobileApi = {
     });
 
     const token = res.access_token || res.accessToken || "";
+    const refreshTok = res.refresh_token || res.refreshToken || null;
     currentAccessToken = token;
-    currentRefreshToken = res.refresh_token || res.refreshToken || null;
+    currentRefreshToken = refreshTok;
     currentRole = payload.role;
 
     const rawUser = res.user || {};
@@ -309,6 +330,13 @@ export const mobileApi = {
       phone: payload.phone,
       campusName: rawUser.campus_name || rawUser.campusName || "Bhopal Metro Grid",
     };
+
+    await savePersistedSession({
+      accessToken: token,
+      refreshToken: refreshTok,
+      role: payload.role,
+      user: currentUser,
+    });
 
     notifyConnection(true);
     return { accessToken: token, user: currentUser };
@@ -344,11 +372,59 @@ export const mobileApi = {
     });
   },
 
+  async restoreSession(): Promise<{ accessToken: string; user: UserProfile; role: Role } | null> {
+    const saved = await loadPersistedSession();
+    if (!saved?.accessToken || !saved?.user) {
+      return null;
+    }
+
+    currentAccessToken = saved.accessToken;
+    currentRefreshToken = saved.refreshToken;
+    currentRole = saved.role === "responder" ? "responder" : "citizen";
+    currentUser = saved.user;
+
+    // Validate/refresh in background so offline or cold-start devices keep their session seamlessly
+    try {
+      const me = await this.getMe();
+      if (me && me.id) {
+        const verifiedRole: Role = me.role === "responder" ? "responder" : "citizen";
+        currentRole = verifiedRole;
+        currentUser = {
+          id: me.id,
+          email: me.email || saved.user.email,
+          fullName: me.full_name || me.fullName || me.name || saved.user.fullName,
+          name: me.name || me.full_name || saved.user.name,
+          role: verifiedRole,
+          phone: me.phone ?? saved.user.phone,
+          campusName: me.campus_name || me.campusName || saved.user.campusName,
+        };
+        await savePersistedSession({
+          accessToken: currentAccessToken || saved.accessToken,
+          refreshToken: currentRefreshToken,
+          role: currentRole,
+          user: currentUser,
+        });
+      }
+    } catch (err: any) {
+      // Clear only if backend explicitly invalidated session (`Session expired or unauthorized`)
+      if (err?.message?.includes("Session expired")) {
+        this.logout();
+        return null;
+      }
+    }
+
+    return currentAccessToken && currentUser
+      ? { accessToken: currentAccessToken, user: currentUser, role: currentRole }
+      : null;
+  },
+
   logout(): void {
     currentAccessToken = null;
     currentRefreshToken = null;
     currentUser = null;
+    currentRole = "citizen";
     refreshPromise = null;
+    void clearPersistedSession();
   },
 
   async getMe(): Promise<any> {

@@ -2,8 +2,8 @@
   "expo": {
     "name": "ResQAI",
     "slug": "resqai",
-    "version": "1.0.1",
-    "runtimeVersion": "1.0.1",
+    "version": "1.0.2",
+    "runtimeVersion": "1.0.2",
     "updates": {
       "enabled": true,
       "url": "https://resqai-6s8c.onrender.com/api/v1/mobile/updates",

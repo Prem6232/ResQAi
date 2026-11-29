@@ -11,7 +11,7 @@ export interface AvailableAppUpdate {
   downloadUrl?: string;
 }
 
-const APP_RUNTIME_VERSION = Updates.runtimeVersion || "1.0.1";
+const APP_RUNTIME_VERSION = Updates.runtimeVersion || "1.0.2";
 
 export async function checkForAppUpdate(): Promise<AvailableAppUpdate | null> {
   try {

@@ -22,11 +22,12 @@ interface PermissionsModalProps {
 export async function requestDevicePermissions(): Promise<{
   location: boolean;
   camera: boolean;
+  microphone: boolean;
   storage: boolean;
   notifications: boolean;
 }> {
   if (Platform.OS !== "android") {
-    return { location: true, camera: true, storage: true, notifications: true };
+    return { location: true, camera: true, microphone: true, storage: true, notifications: true };
   }
 
   try {
@@ -34,6 +35,7 @@ export async function requestDevicePermissions(): Promise<{
       PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
       PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
       PermissionsAndroid.PERMISSIONS.CAMERA,
+      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
     ];
 
     if (Number(Platform.Version) >= 33) {
@@ -62,6 +64,9 @@ export async function requestDevicePermissions(): Promise<{
     const cameraGranted =
       results[PermissionsAndroid.PERMISSIONS.CAMERA] === PermissionsAndroid.RESULTS.GRANTED;
 
+    const micGranted =
+      results[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] === PermissionsAndroid.RESULTS.GRANTED;
+
     const storageGranted =
       (Number(Platform.Version) >= 33 && results[(PermissionsAndroid.PERMISSIONS as any).READ_MEDIA_IMAGES] === PermissionsAndroid.RESULTS.GRANTED) ||
       results[PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE] === PermissionsAndroid.RESULTS.GRANTED ||
@@ -74,12 +79,13 @@ export async function requestDevicePermissions(): Promise<{
     return {
       location: locationGranted,
       camera: cameraGranted,
+      microphone: micGranted,
       storage: storageGranted,
       notifications: notifGranted,
     };
   } catch (err) {
     console.warn("Permission request error:", err);
-    return { location: false, camera: false, storage: false, notifications: false };
+    return { location: false, camera: false, microphone: false, storage: false, notifications: false };
   }
 }
 
@@ -91,6 +97,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   const [status, setStatus] = useState({
     location: false,
     camera: false,
+    microphone: false,
     storage: false,
     notifications: false,
   });
@@ -161,6 +168,22 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
                 </View>
                 <Text style={styles.cardDesc}>
                   Allows immediate photo capture of hazards, smoke, fire, or accident scenes to feed AI visual triage.
+                </Text>
+              </View>
+            </View>
+
+            {/* 2b. Microphone */}
+            <View style={styles.card}>
+              <View style={[styles.iconBox, { backgroundColor: "#FFE4E6" }]}>
+                <Feather name="mic" size={22} color="#E11D48" />
+              </View>
+              <View style={styles.cardContent}>
+                <View style={styles.cardTitleRow}>
+                  <Text style={styles.cardTitle}>Microphone Access</Text>
+                  <Text style={styles.badgeRecommended}>Important</Text>
+                </View>
+                <Text style={styles.cardDesc}>
+                  Enables recording emergency voice notes when typing isn't possible.
                 </Text>
               </View>
             </View>

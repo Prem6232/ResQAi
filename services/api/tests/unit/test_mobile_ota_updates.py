@@ -61,14 +61,25 @@ def test_mobile_version_detects_matching_and_incompatible_runtime():
     ota_router._reset_ota_cache_for_tests()
     manifest = _sample_manifest(runtime_version="1.0.2")
 
-    with patch.object(ota_router, "_fetch_latest_manifest", return_value=manifest):
+    with (
+        patch.object(ota_router, "_fetch_latest_apk_version", return_value=None),
+        patch.object(ota_router, "_fetch_latest_manifest", return_value=manifest),
+    ):
         same = _drive(ota_router.get_mobile_version(platform="android", runtimeVersion="1.0.2"))
         older = _drive(ota_router.get_mobile_version(platform="android", runtimeVersion="1.0.1"))
 
     assert same["requiresApkUpgrade"] is False
     assert same["otaUpdateId"] == manifest["id"]
     assert older["requiresApkUpgrade"] is True
-    assert "ResQAi-mobile.apk" in older["apkDownloadUrl"]
+    assert "releases/download/latest/ResQAi-mobile.apk" in older["apkDownloadUrl"]
+
+    # While APK build is still in flight, apk-version.json stays at 1.0.1 so older phones don't redirect early
+    with (
+        patch.object(ota_router, "_fetch_latest_apk_version", return_value={"runtimeVersion": "1.0.1", "versionName": "1.0.1"}),
+        patch.object(ota_router, "_fetch_latest_manifest", return_value=manifest),
+    ):
+        pending_apk = _drive(ota_router.get_mobile_version(platform="android", runtimeVersion="1.0.1"))
+    assert pending_apk["requiresApkUpgrade"] is False
 
 
 def test_expo_updates_protocol_returns_manifest_or_no_update_directive():

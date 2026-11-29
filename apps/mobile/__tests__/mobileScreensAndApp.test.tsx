@@ -17,6 +17,21 @@ jest.mock("expo-updates", () => ({
   reloadAsync: () => mockReloadAsync(),
 }));
 
+const mockFsStore: Record<string, string> = {};
+jest.mock("expo-file-system/legacy", () => ({
+  documentDirectory: "file:///mock-docs/",
+  writeAsStringAsync: jest.fn(async (uri: string, data: string) => {
+    mockFsStore[uri] = data;
+  }),
+  readAsStringAsync: jest.fn(async (uri: string) => {
+    if (!(uri in mockFsStore)) throw new Error("ENOENT");
+    return mockFsStore[uri];
+  }),
+  deleteAsync: jest.fn(async (uri: string) => {
+    delete mockFsStore[uri];
+  }),
+}));
+
 const mockScheduleNotificationAsync = jest.fn(async () => "notif-id-1");
 jest.mock("expo-notifications", () => ({
   AndroidImportance: { MAX: 5, HIGH: 4 },
@@ -448,24 +463,16 @@ describe("Mobile UI Screens & App Integration Tests", () => {
     expect(connectSpy).toHaveBeenCalledTimes(connectCallsAfterLogin);
     expect(reportsSpy).toHaveBeenCalledTimes(reportCallsAfterLogin);
 
-    // Open RoleSwitcherModal and tap First Responder App for a non-demo Citizen account
+    // Open RoleSwitcherModal and verify direct Citizen <-> Responder switching is closed
     await fireEvent.press(screen.getByText("CITIZEN"));
     await waitFor(() => {
-      expect(screen.getByText("Switch App Role")).toBeTruthy();
+      expect(screen.getByText("Account Session")).toBeTruthy();
     });
-    await fireEvent.press(screen.getByText("First Responder App"));
-    expect(alertSpy).toHaveBeenCalledWith(
-      "Sign Out Required",
-      expect.stringContaining("vikram@bhopal.in"),
-      expect.any(Array)
-    );
+    expect(screen.queryByText("Switch App Role")).toBeNull();
+    expect(screen.queryByText("First Responder App")).toBeNull();
 
-    // Re-open RoleSwitcherModal and sign out cleanly; verify socket disconnects
-    await fireEvent.press(screen.getByText("CITIZEN"));
-    await waitFor(() => {
-      expect(screen.getByText("Sign Out / Switch Account")).toBeTruthy();
-    });
-    await fireEvent.press(screen.getByText("Sign Out / Switch Account"));
+    // Sign out cleanly via Account Session modal and verify socket disconnects
+    await fireEvent.press(screen.getByText("Sign Out"));
     expect(disconnectSpy).toHaveBeenCalled();
     expect(await screen.findByText("Create Account")).toBeTruthy();
   });
@@ -629,5 +636,110 @@ describe("Mobile UI Screens & App Integration Tests", () => {
 
     await fireEvent.press(screen.getByText("View Dispatch Feed"));
     expect(onGoToFeed).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists login session across app restarts via expo-file-system and disables direct role switching", async () => {
+    const {
+      savePersistedSession,
+      loadPersistedSession,
+      clearPersistedSession,
+    } = require("../src/services/sessionStorage");
+    const { RoleSwitcherModal } = require("../src/components/common/RoleSwitcher");
+
+    await clearPersistedSession();
+    await savePersistedSession({
+      accessToken: "jwt-responder-123",
+      refreshToken: "ref-responder-456",
+      role: "responder",
+      user: {
+        id: "u-resp-1",
+        email: "ylkhonde123@gmail.com",
+        fullName: "Yuvraj",
+        name: "Yuvraj",
+        role: "responder",
+        campusName: "Bhopal Grid",
+      },
+    });
+
+    const loaded = await loadPersistedSession();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.role).toBe("responder");
+    expect(loaded?.accessToken).toBe("jwt-responder-123");
+
+    jest.spyOn(mobileApi, "getMe").mockResolvedValue({
+      id: "u-resp-1",
+      email: "ylkhonde123@gmail.com",
+      full_name: "Yuvraj",
+      role: "responder",
+      campus_name: "Bhopal Grid",
+    });
+
+    const restored = await mobileApi.restoreSession();
+    expect(restored?.role).toBe("responder");
+    expect(restored?.user.email).toBe("ylkhonde123@gmail.com");
+
+    mobileApi.logout();
+    const afterLogout = await loadPersistedSession();
+    expect(afterLogout).toBeNull();
+
+    // RoleSwitcherModal no longer allows direct switching between Citizen <-> Responder
+    await render(
+      <RoleSwitcherModal
+        visible={true}
+        currentRole="responder"
+        currentUser={{
+          id: "u-resp-1",
+          email: "ylkhonde123@gmail.com",
+          fullName: "Yuvraj",
+          name: "Yuvraj",
+          role: "responder",
+          campusName: "Bhopal Grid",
+        }}
+        onSelectRole={jest.fn()}
+        onClose={jest.fn()}
+        onLogout={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText("Account Session")).toBeTruthy();
+    expect(screen.getByText("First Responder Account")).toBeTruthy();
+    expect(screen.queryByText("Switch App Role")).toBeNull();
+    expect(screen.queryByText("Citizen App")).toBeNull();
+    expect(screen.getByText("Sign Out")).toBeTruthy();
+  });
+
+  it("redirects to GitHub Release APK link when native runtimeVersion requires APK upgrade", async () => {
+    const { Linking } = require("react-native");
+    const openUrlSpy = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    const { AppUpdateModal } = require("../src/components/modals/AppUpdateModal");
+    const { applyAvailableUpdate } = require("../src/services/appUpdater");
+
+    const apkUpdate = {
+      kind: "apk" as const,
+      versionName: "1.0.2",
+      runtimeVersion: "1.0.2",
+      releaseNotes: "Microphone permission and persistent login update.",
+      downloadUrl: "https://github.com/Prem6232/ResQAi/releases/download/latest/ResQAi-mobile.apk",
+    };
+
+    await render(
+      <AppUpdateModal
+        visible={true}
+        update={apkUpdate}
+        installing={false}
+        onUpdateNow={() => void applyAvailableUpdate(apkUpdate)}
+        onDismiss={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText("NEW VERSION v1.0.2")).toBeTruthy();
+    expect(screen.getByText("Download APK")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("update-now-btn"));
+
+    await waitFor(() => {
+      expect(openUrlSpy).toHaveBeenCalledWith(
+        "https://github.com/Prem6232/ResQAi/releases/download/latest/ResQAi-mobile.apk"
+      );
+    });
   });
 });

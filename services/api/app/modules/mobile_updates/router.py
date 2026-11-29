@@ -20,12 +20,15 @@ router = APIRouter()
 _OTA_CACHE_DIR = Path("/tmp/resqai_ota")
 _MANIFEST_TTL_SECONDS = 60.0
 _MANIFEST_CACHE: Dict[str, Any] = {"fetched_at": 0.0, "data": None}
+_APK_VERSION_CACHE: Dict[str, Any] = {"fetched_at": 0.0, "data": None}
 _SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{4,80}$")
 
 
 def _reset_ota_cache_for_tests() -> None:
     _MANIFEST_CACHE["fetched_at"] = 0.0
     _MANIFEST_CACHE["data"] = None
+    _APK_VERSION_CACHE["fetched_at"] = 0.0
+    _APK_VERSION_CACHE["data"] = None
 
 
 def _public_base_url(request: Request) -> str:
@@ -58,27 +61,47 @@ def _multipart_response(part_name: str, payload: Dict[str, Any]) -> Response:
     )
 
 
-async def _fetch_latest_manifest() -> Optional[Dict[str, Any]]:
+async def _fetch_cached_json(
+    cache: Dict[str, Any],
+    url: str,
+    required_keys: tuple[str, ...],
+) -> Optional[Dict[str, Any]]:
     now = time.monotonic()
-    cached = _MANIFEST_CACHE.get("data")
-    if cached is not None and (now - float(_MANIFEST_CACHE.get("fetched_at", 0.0))) < _MANIFEST_TTL_SECONDS:
+    cached = cache.get("data")
+    if cached is not None and (now - float(cache.get("fetched_at", 0.0))) < _MANIFEST_TTL_SECONDS:
         return cached
 
-    url = (settings.MOBILE_OTA_MANIFEST_URL or "").strip()
-    if not url:
+    clean_url = (url or "").strip()
+    if not clean_url:
         return None
     try:
         async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            resp = await client.get(url)
+            resp = await client.get(clean_url)
             if resp.status_code == 200:
                 data = resp.json()
-                if isinstance(data, dict) and data.get("id") and data.get("launchAsset"):
-                    _MANIFEST_CACHE["data"] = data
-                    _MANIFEST_CACHE["fetched_at"] = now
+                if isinstance(data, dict) and all(data.get(k) for k in required_keys):
+                    cache["data"] = data
+                    cache["fetched_at"] = now
                     return data
     except Exception as exc:
-        logger.warning("Failed to fetch OTA manifest from %s: %s", url, exc)
+        logger.debug("Remote JSON fetch skipped for %s: %s", clean_url, exc)
     return cached
+
+
+async def _fetch_latest_manifest() -> Optional[Dict[str, Any]]:
+    return await _fetch_cached_json(
+        _MANIFEST_CACHE,
+        settings.MOBILE_OTA_MANIFEST_URL,
+        ("id", "launchAsset"),
+    )
+
+
+async def _fetch_latest_apk_version() -> Optional[Dict[str, Any]]:
+    return await _fetch_cached_json(
+        _APK_VERSION_CACHE,
+        settings.MOBILE_APK_VERSION_URL,
+        ("runtimeVersion",),
+    )
 
 
 async def _ensure_bundle_extracted(update_id: str, bundle_url: str) -> Path:
@@ -122,21 +145,28 @@ async def get_mobile_version(
     platform: str = Query(default="android"),
     runtimeVersion: str = Query(default="1.0.1"),
 ) -> Dict[str, Any]:
+    apk_meta = await _fetch_latest_apk_version()
     manifest = await _fetch_latest_manifest()
-    latest_runtime = str((manifest or {}).get("runtimeVersion") or runtimeVersion)
+    latest_runtime = str(
+        (apk_meta or {}).get("runtimeVersion")
+        or (manifest or {}).get("runtimeVersion")
+        or runtimeVersion
+    )
     extra = (manifest or {}).get("extra") or {}
+    notes = (
+        (apk_meta or {}).get("releaseNotes")
+        or extra.get("releaseNotes")
+        or "Incremental OTA update system active. Only modified JS/assets download automatically."
+    )
     return {
         "platform": platform,
         "runtimeVersion": latest_runtime,
-        "versionName": str(extra.get("versionName") or latest_runtime),
+        "versionName": str((apk_meta or {}).get("versionName") or extra.get("versionName") or latest_runtime),
         "otaUpdateId": (manifest or {}).get("id"),
-        "createdAt": (manifest or {}).get("createdAt"),
-        "releaseNotes": str(
-            extra.get("releaseNotes")
-            or "Incremental OTA update system active. Only modified JS/assets download automatically."
-        ),
+        "createdAt": (apk_meta or {}).get("publishedAt") or (manifest or {}).get("createdAt"),
+        "releaseNotes": str(notes),
         "apkDownloadUrl": settings.MOBILE_APK_DOWNLOAD_URL,
-        "requiresApkUpgrade": bool(manifest and latest_runtime != runtimeVersion),
+        "requiresApkUpgrade": bool((apk_meta or manifest) and latest_runtime != runtimeVersion),
     }
 
 

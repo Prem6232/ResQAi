@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Alert, AppState, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -56,6 +56,7 @@ import { ResponderStatusScreen } from "./src/screens/responder/ResponderStatusSc
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [restoringSession, setRestoringSession] = useState<boolean>(true);
   const [permissionsModalVisible, setPermissionsModalVisible] = useState<boolean>(false);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableAppUpdate | null>(null);
   const [updateModalVisible, setUpdateModalVisible] = useState<boolean>(false);
@@ -224,29 +225,34 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    mobileApi
+      .restoreSession()
+      .then((restored) => {
+        if (!active || !restored) return;
+        setCurrentUser(restored.user);
+        setRole(restored.role);
+        setCitizenTab("home");
+        setResponderTab("feed");
+        setIsAuthenticated(true);
+      })
+      .finally(() => {
+        if (active) setRestoringSession(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     return mobileApi.onAuthExpired(() => {
       handleLogout();
     });
   }, [handleLogout]);
 
-  const handleSelectRole = async (newRole: Role) => {
-    if (newRole === role) return;
-
-    if (currentUser && currentUser.role !== newRole) {
-      Alert.alert(
-        "Sign Out Required",
-        `Your current session (${currentUser.email}) only has ${currentUser.role} permissions. Sign out to switch to ${newRole} mode.`,
-        [
-          { text: "Cancel", style: "cancel" },
-          { text: "Sign Out", style: "destructive", onPress: handleLogout },
-        ]
-      );
-      return;
-    }
-
-    setRole(newRole);
-    if (newRole === "citizen") setCitizenTab("home");
-    if (newRole === "responder") setResponderTab("feed");
+  const handleSelectRole = async (_newRole: Role) => {
+    // Direct role switching between Citizen and Responder is disabled; user must sign out to switch accounts.
+    setRoleModalVisible(true);
   };
 
   const locationUnsubRef = useRef<(() => void) | null>(null);
@@ -641,6 +647,31 @@ export default function App() {
         : "On Duty · Telemetry Active"
       : "Off Duty";
 
+  if (restoringSession) {
+    return (
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.safeContainer} edges={["top", "bottom"]}>
+          <StatusBar style="dark" />
+          <View style={styles.restoreSplash}>
+            <ActivityIndicator size="large" color={COLORS.brandBlue} />
+            <Text style={styles.restoreText}>Restoring ResQAI session...</Text>
+          </View>
+          <AppUpdateModal
+            visible={updateModalVisible}
+            update={availableUpdate}
+            installing={installingUpdate}
+            errorMsg={updateError}
+            onUpdateNow={() => void handleInstallUpdate()}
+            onDismiss={() => {
+              updateDismissedRef.current = true;
+              setUpdateModalVisible(false);
+            }}
+          />
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <SafeAreaProvider>
@@ -779,5 +810,17 @@ const styles = StyleSheet.create({
   bodyContainer: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  restoreSplash: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    backgroundColor: COLORS.background,
+  },
+  restoreText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
   },
 });
