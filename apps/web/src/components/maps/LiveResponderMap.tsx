@@ -50,16 +50,20 @@ export interface LiveResponderMapProps {
 }
 
 function MapViewportSync({
+  focusId,
   focusPoint,
   boundsPoints,
   fitTrigger,
 }: {
+  focusId?: string;
   focusPoint?: { lat: number; lng: number } | null;
   boundsPoints: Array<{ lat: number; lng: number }>;
   fitTrigger: number;
 }) {
   const map = useMap();
   const initialFitDone = useRef(false);
+  // Track the last focusId we flew to — only fly when ID actually changes
+  const lastFocusedId = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -68,13 +72,20 @@ function MapViewportSync({
     return () => window.clearTimeout(timer);
   }, [map]);
 
+  // Only fly to focusPoint when the FOCUSED RESPONDER ID changes (not on coord updates)
   useEffect(() => {
-    if (!focusPoint) return;
+    if (!focusId || !focusPoint) {
+      lastFocusedId.current = undefined;
+      return;
+    }
+    if (focusId === lastFocusedId.current) return; // already panned here — don't re-pan on coord updates
+    lastFocusedId.current = focusId;
     map.flyTo([focusPoint.lat, focusPoint.lng], 17, { duration: 0.6 });
-  }, [focusPoint, map]);
+  }, [focusId, focusPoint, map]);
 
   useEffect(() => {
     if (fitTrigger === 0 && initialFitDone.current) return;
+    lastFocusedId.current = undefined; // reset so next focusId selection will pan
     const bounds = computeGeoBounds(boundsPoints);
     if (bounds) {
       map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
@@ -470,6 +481,7 @@ export function LiveResponderMap({
         >
           <TileLayer url={mapConfig.tileUrl} attribution={mapConfig.attribution} />
           <MapViewportSync
+            focusId={focusId}
             focusPoint={focusPoint}
             boundsPoints={boundsPoints}
             fitTrigger={fitTrigger}

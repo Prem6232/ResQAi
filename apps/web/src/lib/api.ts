@@ -238,14 +238,29 @@ function mapAssignment(a: RawRecord): Assignment {
 
 function mapResponderProfile(r: RawRecord): ResponderProfile {
   const rawLoc = (r.lastLocation || r.last_location || r.location) as RawRecord | undefined;
+  const lastLocationAt =
+    r.lastLocationAt || r.last_location_at || r.lastPingAt || r.last_ping_at
+      ? String(r.lastLocationAt || r.last_location_at || r.lastPingAt || r.last_ping_at)
+      : undefined;
   const lastLocation: GeoPoint | undefined =
-    rawLoc && typeof rawLoc.lat === "number" && typeof rawLoc.lng === "number"
-      ? sanitizeToBhopal({
-          lat: Number(rawLoc.lat),
-          lng: Number(rawLoc.lng),
-          source: (rawLoc.source as GeoPoint["source"]) || "gps",
-          accuracyMeters: typeof rawLoc.accuracyMeters === "number" ? rawLoc.accuracyMeters : undefined,
-        })
+    rawLoc &&
+    typeof rawLoc.lat === "number" &&
+    typeof rawLoc.lng === "number" &&
+    Number.isFinite(rawLoc.lat) &&
+    Number.isFinite(rawLoc.lng)
+      ? lastLocationAt
+        ? {
+            lat: Number(rawLoc.lat),
+            lng: Number(rawLoc.lng),
+            source: (rawLoc.source as GeoPoint["source"]) || "gps",
+            accuracyMeters: typeof rawLoc.accuracyMeters === "number" ? rawLoc.accuracyMeters : undefined,
+          }
+        : sanitizeToBhopal({
+            lat: Number(rawLoc.lat),
+            lng: Number(rawLoc.lng),
+            source: (rawLoc.source as GeoPoint["source"]) || "gps",
+            accuracyMeters: typeof rawLoc.accuracyMeters === "number" ? rawLoc.accuracyMeters : undefined,
+          })
       : undefined;
   const userObj = r.user && typeof r.user === "object" ? (r.user as RawRecord) : undefined;
   return {
@@ -260,10 +275,7 @@ function mapResponderProfile(r: RawRecord): ResponderProfile {
     status: (r.status || r.availabilityStatus || r.availability_status || (r.isOnDuty || r.is_on_duty ? "available" : "offline")) as ResponderProfile["status"],
     capabilities: (Array.isArray(r.capabilities) ? r.capabilities : ["security_patrol"]) as ResponderProfile["capabilities"],
     lastLocation,
-    lastLocationAt:
-      r.lastLocationAt || r.last_location_at || r.lastPingAt || r.last_ping_at
-        ? String(r.lastLocationAt || r.last_location_at || r.lastPingAt || r.last_ping_at)
-        : undefined,
+    lastLocationAt,
     currentJob: r.currentJob || r.current_job ? String(r.currentJob || r.current_job) : undefined,
     shareLocation: Boolean(r.shareLocation ?? r.share_location ?? true),
     approved: Boolean(r.isApproved ?? r.is_approved ?? r.approved ?? false),

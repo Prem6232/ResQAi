@@ -42,6 +42,8 @@ const { mockApi, mockPushToast, mockGetAuditLogs, stableMap } = vi.hoisted(() =>
     setView: vi.fn(),
     flyTo: vi.fn(),
     invalidateSize: vi.fn(),
+    on: vi.fn(),
+    off: vi.fn(),
   },
 }));
 

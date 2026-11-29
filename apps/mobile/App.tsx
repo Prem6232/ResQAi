@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { Alert, AppState, StyleSheet, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
@@ -176,33 +176,69 @@ export default function App() {
     if (newRole === "responder") setResponderTab("feed");
   };
 
+  const locationUnsubRef = useRef<(() => void) | null>(null);
+
+  const syncGpsTracking = useCallback(async () => {
+    const initial = await mobileLocation.getCurrentLocation();
+    if (initial) {
+      deviceLocationRef.current = initial;
+      setDeviceLocation(initial);
+      setIsRealGPS(true);
+    }
+
+    if (locationUnsubRef.current) {
+      locationUnsubRef.current();
+      locationUnsubRef.current = null;
+    }
+
+    locationUnsubRef.current = await mobileLocation.startLiveTracking((coords) => {
+      deviceLocationRef.current = coords;
+      setDeviceLocation(coords);
+      setIsRealGPS(true);
+    });
+  }, []);
+
   // Real device GPS tracking subscriber — tracks actual hardware coordinates
   useEffect(() => {
-    let unsubscribeLocation: (() => void) | null = null;
+    void syncGpsTracking();
 
-    const startLocationTracking = async () => {
-      // 1. Initial GPS lock
-      const initial = await mobileLocation.getCurrentLocation();
-      if (initial) {
-        deviceLocationRef.current = initial;
-        setDeviceLocation(initial);
-        setIsRealGPS(true);
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void syncGpsTracking();
       }
-
-      // 2. Watch position continuously as user moves
-      unsubscribeLocation = await mobileLocation.startLiveTracking((coords) => {
-        deviceLocationRef.current = coords;
-        setDeviceLocation(coords);
-        setIsRealGPS(true);
-      });
-    };
-
-    startLocationTracking();
+    });
 
     return () => {
-      if (unsubscribeLocation) unsubscribeLocation();
+      sub.remove();
+      if (locationUnsubRef.current) {
+        locationUnsubRef.current();
+        locationUnsubRef.current = null;
+      }
     };
-  }, []);
+  }, [syncGpsTracking]);
+
+  // Auto-broadcast live GPS telemetry to Render backend every 15 s when responder is on duty.
+  // This feeds the operator's Live Fleet map via responder.location WebSocket events.
+  useEffect(() => {
+    if (!isAuthenticated || role !== "responder") return;
+    if (!responderProfile.isOnDuty || !responderProfile.shareLiveLocation) return;
+
+    const ping = async () => {
+      const loc = deviceLocationRef.current;
+      // Skip the Bhopal city-centre fallback if real GPS hasn't been acquired yet
+      if (!loc || (!isRealGPS && loc.lat === 23.2599 && loc.lng === 77.4126)) return;
+      try {
+        await mobileApi.sendLocationPing(loc.lat, loc.lng);
+      } catch (e) {
+        console.warn("Auto location ping failed:", e);
+      }
+    };
+
+    // Send immediately on mount / duty-on, then every 15 s
+    void ping();
+    const interval = setInterval(ping, 15_000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated, role, responderProfile.isOnDuty, responderProfile.shareLiveLocation, isRealGPS]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -531,7 +567,10 @@ export default function App() {
         {/* Device Permissions Onboarding Modal */}
         <PermissionsModal
           visible={permissionsModalVisible}
-          onComplete={() => setPermissionsModalVisible(false)}
+          onComplete={() => {
+            setPermissionsModalVisible(false);
+            void syncGpsTracking();
+          }}
         />
       </SafeAreaView>
     </SafeAreaProvider>

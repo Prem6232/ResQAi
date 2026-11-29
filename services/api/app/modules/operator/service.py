@@ -790,6 +790,11 @@ async def get_responders_roster(db: AsyncSession) -> List[Dict[str, Any]]:
             "availabilityStatus": p.availability_status,
             "availability_status": p.availability_status,
             "location": loc,
+            "lastLocation": loc,
+            "shareLocation": bool(p.share_location) if p.share_location is not None else True,
+            "share_location": bool(p.share_location) if p.share_location is not None else True,
+            "lastPingAt": p.last_ping_at.replace(tzinfo=timezone.utc).isoformat() if p.last_ping_at else None,
+            "last_ping_at": p.last_ping_at.replace(tzinfo=timezone.utc).isoformat() if p.last_ping_at else None,
             "isApproved": p.is_approved,
             "is_approved": p.is_approved,
         })

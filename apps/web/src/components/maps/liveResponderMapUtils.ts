@@ -97,8 +97,15 @@ export function sanitizeToBhopal<T extends { lat: number; lng: number }>(pt: T, 
 export function computeGeoBounds(
   points: Array<{ lat: number; lng: number }>
 ): [[number, number], [number, number]] | null {
-  const bhopalPoints = points.filter(isWithinBhopal);
-  const targetPoints = bhopalPoints.length > 0 ? bhopalPoints : points.map((p, idx) => sanitizeToBhopal(p, idx));
+  const validPoints = points.filter(
+    (pt) =>
+      typeof pt?.lat === "number" &&
+      typeof pt?.lng === "number" &&
+      Number.isFinite(pt.lat) &&
+      Number.isFinite(pt.lng)
+  );
+  const bhopalPoints = validPoints.filter(isWithinBhopal);
+  const targetPoints = bhopalPoints.length > 0 ? bhopalPoints : validPoints;
 
   if (targetPoints.length === 0) {
     return [
