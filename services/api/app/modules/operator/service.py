@@ -526,6 +526,8 @@ async def advance_incident_state(
             {
                 "incident_id": str(incident.id),
                 "public_code": incident.public_code,
+                "title": incident.title,
+                "location_label": incident.location_label,
                 "from_status": from_status,
                 "to_status": to_status,
                 "reason": note_text,
@@ -1544,6 +1546,8 @@ async def dispatch_responder_offer(
         payload={
             "assignment_id": str(assignment.id),
             "incident_id": str(incident.id),
+            "title": incident.title,
+            "location_label": incident.location_label,
             "responder_id": str(responder.id),
             "unit_code": responder.unit_code,
             "deadline": deadline.isoformat(),

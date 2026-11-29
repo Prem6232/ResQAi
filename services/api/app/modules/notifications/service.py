@@ -29,16 +29,16 @@ _URGENT_STATUS_LABELS = {
     "triaged": "Triaged",
     "verified": "Verified",
     "assigned": "Responder Dispatched",
-    "en_route": "Responder En Route",
-    "on_scene": "Responder On Scene",
-    "arrived": "Responder Arrived",
-    "accepted": "Responder Accepted",
+    "en_route": "En Route",
+    "on_scene": "On Scene",
+    "arrived": "Arrived",
+    "accepted": "Accepted",
     "declined": "Offer Declined",
     "resolved": "Resolved",
     "closed": "Closed",
     "cancelled": "Cancelled",
     "failed": "Assignment Failed",
-    "completed": "Mission Completed",
+    "completed": "Completed",
 }
 
 
@@ -830,8 +830,8 @@ async def dispatch_notifications_for_event(
                     explicit_targets=[(mc.id, "citizen") for mc in matched_contacts],
                 )
 
-        # 5. Nearby / Campus Safety Broadcasts to Citizens (not excluding owner who already gets C1)
-        if event_type in {"incident.critical_alert", "campus.evacuation", "alert.broadcast", "system.drill_mode_changed"} or payload.get("broadcast_public"):
+        # 5. Campus-wide critical safety broadcasts to Citizens (routine alert.broadcast stays WebSocket-only to avoid duplicate pings)
+        if event_type in {"incident.critical_alert", "campus.evacuation", "system.drill_mode_changed"} or payload.get("broadcast_public"):
             all_cit_uids = await _active_users_by_role(db, ["citizen"])
             for c_uid in all_cit_uids:
                 if c_uid not in recipient_roles and c_uid not in reporter_uuids:

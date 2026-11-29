@@ -121,6 +121,14 @@ class StateTransitionRequest(BaseModel):
                 data["to_status"] = data["toStatus"]
         return data
 
+    @model_validator(mode="after")
+    def validate_required(self) -> "StateTransitionRequest":
+        if not (self.incident_id or self.incidentId):
+            raise ValueError("incidentId is required")
+        if not (self.to_status or self.toStatus):
+            raise ValueError("toStatus is required")
+        return self
+
     @property
     def inc_id(self) -> str:
         i = self.incident_id or self.incidentId
