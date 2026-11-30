@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getAuditLogs, type AuditLogRow } from "../api/getAuditLogs";
-import { useState } from "react";
-import { formatRelative } from "@/lib/utils";
+import { useEffect, useState } from "react";
+import { formatLocalDateTime, formatRelative } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   ShieldAlert,
@@ -62,9 +62,17 @@ export function AuditLogViewer() {
   const { data: logs, isLoading, isFetching, error, refetch } = useQuery<AuditLogRow[]>({
     queryKey: ["audit"],
     queryFn: getAuditLogs,
+    refetchInterval: 10000,
+    refetchOnWindowFocus: true,
   });
   const [query, setQuery] = useState("");
   const [actionFilter, setActionFilter] = useState("all");
+  const [, setClockTick] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick((t) => t + 1), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   if (isLoading) {
     return (
@@ -191,8 +199,13 @@ export function AuditLogViewer() {
                     </div>
                   </div>
 
-                  <div className="text-right text-[11px] font-medium text-slate-400 shrink-0">
-                    {formatRelative(row.at)}
+                  <div className="text-right shrink-0" title={row.at}>
+                    <div className="text-xs font-semibold tabular-nums text-slate-700">
+                      {formatLocalDateTime(row.at)}
+                    </div>
+                    <div className="text-[11px] font-medium text-slate-400">
+                      {formatRelative(row.at)}
+                    </div>
                   </div>
                 </li>
               );

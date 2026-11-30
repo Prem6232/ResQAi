@@ -1,8 +1,17 @@
 import uuid
 from typing import Optional, List, Dict, Any
-from datetime import datetime
-from pydantic import BaseModel, Field, EmailStr, ConfigDict, model_validator
+from datetime import datetime, timezone
+from pydantic import BaseModel, Field, EmailStr, ConfigDict, model_validator, field_validator
 from app.common.schemas import GeoPoint
+
+
+def _ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
+    """Attach UTC tzinfo to naive DB datetimes so JSON always emits explicit Z / +00:00."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 class ResponderAdminUserOut(BaseModel):
     id: uuid.UUID
@@ -29,6 +38,11 @@ class ResponderAdminOut(BaseModel):
     last_known_location: Optional[GeoPoint] = Field(None, alias="lastLocation")
     created_at: datetime = Field(alias="createdAt")
     user: Optional[ResponderAdminUserOut] = None
+
+    @field_validator("last_ping_at", "created_at", mode="after")
+    @classmethod
+    def _normalize_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
+        return _ensure_utc(v)
 
 class ResponderApprovalRequest(BaseModel):
     approved: bool = True
@@ -73,6 +87,11 @@ class AuditLogOut(BaseModel):
     details: Dict[str, Any] = Field(default_factory=dict)
     ip_address: Optional[str] = Field(None, alias="ipAddress")
     synthetic: bool = False
+
+    @field_validator("at", "created_at", mode="after")
+    @classmethod
+    def _normalize_utc(cls, v: datetime) -> datetime:
+        return _ensure_utc(v) or v
 
 class AuditLogListResponse(BaseModel):
     items: List[AuditLogOut]

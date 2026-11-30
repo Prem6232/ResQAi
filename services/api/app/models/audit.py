@@ -1,8 +1,14 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import Column, String, DateTime, ForeignKey, JSON
 from sqlalchemy.dialects.postgresql import UUID
 from app.core.database import Base
+
+
+def _utc_now_naive() -> datetime:
+    """Return current UTC timestamp without tzinfo for TIMESTAMP WITHOUT TIME ZONE columns."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
@@ -15,4 +21,4 @@ class AuditLog(Base):
     target_id = Column(String(100), nullable=False, index=True)
     details = Column(JSON, default=dict)
     ip_address = Column(String(50), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    created_at = Column(DateTime, default=_utc_now_naive, nullable=False, index=True)

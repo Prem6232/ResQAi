@@ -1,6 +1,6 @@
 import uuid
 from typing import Optional, List, Dict, Any, Union
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, desc
@@ -356,9 +356,11 @@ async def search_audit_logs(
             )
         )
     if since:
-        query = query.where(AuditLog.created_at >= since)
+        since_naive = since.astimezone(timezone.utc).replace(tzinfo=None) if since.tzinfo else since
+        query = query.where(AuditLog.created_at >= since_naive)
     if until:
-        query = query.where(AuditLog.created_at <= until)
+        until_naive = until.astimezone(timezone.utc).replace(tzinfo=None) if until.tzinfo else until
+        query = query.where(AuditLog.created_at <= until_naive)
 
     # Count total
     count_stmt = select(func.count()).select_from(query.subquery())

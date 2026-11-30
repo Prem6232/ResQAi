@@ -1,4 +1,5 @@
 import { http } from "@/lib/axios";
+import { normalizeUtcIso, parseUtcDate } from "@/lib/utils";
 
 export interface AuditLogRow {
   id: string;
@@ -36,14 +37,19 @@ export async function getAuditLogs(): Promise<AuditLogRow[]> {
     : Array.isArray(res.data)
       ? res.data
       : [];
-  return rawItems.map((l) => ({
-    id: String(l.id),
-    at: l.at || l.createdAt || l.created_at || new Date().toISOString(),
-    actor: l.actorEmail || l.actor_email || l.actor || "system",
-    action: l.action || "SYSTEM_EVENT",
-    target: l.target || l.targetId || l.target_id || "general",
-    details: l.details && typeof l.details === "object" ? l.details : undefined,
-    ipAddress: l.ipAddress || l.ip_address || undefined,
-    synthetic: Boolean(l.synthetic ?? false),
-  }));
+  return rawItems
+    .map((l) => {
+      const rawAt = l.at || l.createdAt || l.created_at || new Date().toISOString();
+      return {
+        id: String(l.id),
+        at: normalizeUtcIso(rawAt),
+        actor: l.actorEmail || l.actor_email || l.actor || "system",
+        action: l.action || "SYSTEM_EVENT",
+        target: l.target || l.targetId || l.target_id || "general",
+        details: l.details && typeof l.details === "object" ? l.details : undefined,
+        ipAddress: l.ipAddress || l.ip_address || undefined,
+        synthetic: Boolean(l.synthetic ?? false),
+      };
+    })
+    .sort((a, b) => parseUtcDate(b.at).getTime() - parseUtcDate(a.at).getTime());
 }

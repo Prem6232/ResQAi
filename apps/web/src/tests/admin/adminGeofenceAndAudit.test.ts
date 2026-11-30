@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { http } from "@/lib/axios";
 import { api } from "@/lib/api";
 import { getAuditLogs } from "@/features/admin/api/getAuditLogs";
+import { formatLocalDateTime, formatRelative, normalizeUtcIso } from "@/lib/utils";
 import { polygonLatLngToLngLat, polygonLngLatToLatLng } from "@/components/maps/mapConstants";
 
 describe("Admin Geofence, Drill Mode & Audit Log Suite", () => {
@@ -32,6 +33,28 @@ describe("Admin Geofence, Drill Mode & Audit Log Suite", () => {
     expect(rows[0].synthetic).toBe(false);
     expect(rows[0].details).toEqual({ unit_code: "F-2", approved: true });
     expect(rows[0].ipAddress).toBe("103.21.44.10");
+  });
+
+  it("normalizes naive UTC timestamps to Z, formats local clock date/time, and sorts newest first", async () => {
+    expect(normalizeUtcIso("2026-11-30T14:05:12")).toBe("2026-11-30T14:05:12Z");
+    expect(normalizeUtcIso("2026-11-30 14:05:12.123")).toBe("2026-11-30T14:05:12.123Z");
+
+    const nowUtcNaive = new Date().toISOString().replace("Z", "");
+    expect(formatRelative(nowUtcNaive)).toBe("Just now");
+    expect(formatLocalDateTime("2026-11-30T14:05:12")).toMatch(/2026/);
+
+    vi.spyOn(http, "get").mockResolvedValue({
+      data: {
+        items: [
+          { id: "older", createdAt: "2026-11-30T10:00:00", actorEmail: "a@x.com", action: "OLD", target: "T:1" },
+          { id: "newer", createdAt: "2026-11-30T14:00:00", actorEmail: "a@x.com", action: "NEW", target: "T:2" },
+        ],
+      },
+    } as never);
+
+    const rows = await getAuditLogs();
+    expect(rows.map((r) => r.id)).toEqual(["newer", "older"]);
+    expect(rows[0].at).toBe("2026-11-30T14:00:00Z");
   });
 
   it("round-trips Bhopal Metropolitan Safety Grid coordinates between Leaflet and GeoJSON", () => {

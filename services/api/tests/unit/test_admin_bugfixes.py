@@ -1,7 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.models.audit import _utc_now_naive
+from app.modules.admin.schemas import AuditLogOut
 from app.modules.admin.service import get_active_operating_area, get_drill_mode_state
 from app.modules.analytics.service import _calc_avg_and_p95, get_analytics_summary
 
@@ -90,3 +92,25 @@ def test_analytics_summary_counts_assigned_and_en_route_statuses():
     assert "'assigned'" in active_query
     assert "'en_route'" in active_query
     assert "'dispatched'" not in active_query
+
+
+def test_audit_log_out_emits_explicit_utc_timezone_for_real_local_clock():
+    naive_now = _utc_now_naive()
+    assert naive_now.tzinfo is None
+
+    out = AuditLogOut(
+        id=uuid.uuid4(),
+        at=naive_now,
+        created_at=naive_now,
+        actor="admin@resqai.org",
+        actor_email="admin@resqai.org",
+        action="APPROVE_RESPONDER",
+        target="ResponderProfile:123",
+        target_entity="ResponderProfile",
+        target_id="123",
+    )
+
+    assert out.at.tzinfo == timezone.utc
+    assert out.created_at.tzinfo == timezone.utc
+    dumped = out.model_dump_json(by_alias=True)
+    assert "Z" in dumped or "+00:00" in dumped
