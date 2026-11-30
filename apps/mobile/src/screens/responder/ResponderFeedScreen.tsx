@@ -12,6 +12,7 @@ import { COLORS, SHADOWS } from "../../theme";
 import { ResponderJob, GeoPoint } from "../../types";
 import { TacticalCampusMap, MapIncidentMarker, MapResponderMarker } from "../../components/map/TacticalCampusMap";
 import { CitizenMediaPreview } from "../../components/evidence/CitizenMediaPreview";
+import { useRoadRoute } from "../../hooks/useRoadRoute";
 
 interface ResponderFeedScreenProps {
   isOnDuty: boolean;
@@ -98,6 +99,17 @@ export const ResponderFeedScreen: React.FC<ResponderFeedScreenProps> = ({
     },
   ];
 
+  const feedOrigin = currentLocation || { lat: 23.2599, lng: 77.4126 };
+  const feedTarget = mapIncidents[0] || null;
+  const { route: feedRoute } = useRoadRoute(feedOrigin, feedTarget, Boolean(featuredJob && feedTarget));
+  const feedRouteLabel = feedRoute
+    ? feedRoute.source === "osrm_baseline"
+      ? feedRoute.avoidsNarrowRoads
+        ? "Main-road route"
+        : "Road route"
+      : "Direct"
+    : undefined;
+
   return (
     <View style={styles.container}>
       <ScrollView
@@ -148,11 +160,15 @@ export const ResponderFeedScreen: React.FC<ResponderFeedScreenProps> = ({
         <View style={styles.mapContainer}>
           <TacticalCampusMap
             height={220}
-            selfPoint={currentLocation || { lat: 23.2599, lng: 77.4126 }}
+            selfPoint={feedOrigin}
             incidents={mapIncidents}
             responders={mapResponders}
-            showRoute={Boolean(featuredJob)}
-            targetIncident={mapIncidents[0] || null}
+            showRoute={Boolean(featuredJob && feedTarget)}
+            routeCoordinates={feedRoute?.coordinates}
+            routeLabel={feedRouteLabel}
+            distanceKm={feedRoute?.distanceKm ?? featuredJob?.distanceKm}
+            etaMinutes={feedRoute?.durationMinutes ?? featuredJob?.etaMinutes}
+            targetIncident={feedTarget}
           />
         </View>
 

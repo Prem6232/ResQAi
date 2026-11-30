@@ -20,6 +20,8 @@ import {
   NotificationItem,
   NotificationPreferences,
   MediaAttachment,
+  RoadRoutePath,
+  RouteStep,
 } from "../types";
 
 function resolveMobileMediaUrl(rawUrl?: string | null): string | undefined {
@@ -974,6 +976,55 @@ export const mobileApi = {
       method: "POST",
       body: JSON.stringify({ notes }),
     });
+  },
+
+  async fetchRoute(
+    from: { lat: number; lng: number },
+    to: { lat: number; lng: number },
+    profile: "driving" | "foot" | "bike" = "driving"
+  ): Promise<RoadRoutePath> {
+    try {
+      const qs =
+        `from_lat=${encodeURIComponent(String(from.lat))}` +
+        `&from_lng=${encodeURIComponent(String(from.lng))}` +
+        `&to_lat=${encodeURIComponent(String(to.lat))}` +
+        `&to_lng=${encodeURIComponent(String(to.lng))}` +
+        `&profile=${encodeURIComponent(profile)}`;
+      const res = await this.request<any>(`/routing/route?${qs}`);
+      if (Array.isArray(res?.coordinates) && res.coordinates.length >= 2) {
+        return {
+          coordinates: res.coordinates.map((pt: any) => [Number(pt[0]), Number(pt[1])] as [number, number]),
+          distanceKm: Number(res.distanceKm ?? 0),
+          durationMinutes: Math.max(1, Number(res.durationMinutes ?? 1)),
+          source: res.source === "osrm_baseline" ? "osrm_baseline" : "campus_graph",
+          avoidsNarrowRoads: Boolean(res.avoidsNarrowRoads),
+          steps: Array.isArray(res.steps) ? (res.steps as RouteStep[]) : [],
+        };
+      }
+    } catch (e) {
+      console.warn("OSRM road route lookup failed; using direct fallback:", e);
+    }
+    const R = 6371;
+    const dLat = ((to.lat - from.lat) * Math.PI) / 180;
+    const dLng = ((to.lng - from.lng) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((from.lat * Math.PI) / 180) *
+        Math.cos((to.lat * Math.PI) / 180) *
+        Math.sin(dLng / 2) *
+        Math.sin(dLng / 2);
+    const distKm = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 100) / 100;
+    return {
+      coordinates: [
+        [from.lat, from.lng],
+        [to.lat, to.lng],
+      ],
+      distanceKm: distKm,
+      durationMinutes: Math.max(1, Math.round((distKm / 25) * 60)),
+      source: "campus_graph",
+      avoidsNarrowRoads: false,
+      steps: [],
+    };
   },
 
   // 7. Operator & Analytics Endpoints

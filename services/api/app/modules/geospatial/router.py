@@ -22,6 +22,7 @@ class RoutePathResponse(BaseModel):
     liveTraffic: bool = False
     guaranteedSafe: bool = False
     avoidsNarrowRoads: bool = False
+    steps: List[Dict[str, Any]] = []
 
 
 @geospatial_router.get(

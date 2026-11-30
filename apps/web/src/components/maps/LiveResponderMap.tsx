@@ -625,6 +625,7 @@ export function LiveResponderMap({
               : targetIncident?.location
                 ? ` · Target ${distanceKm ?? haversineDistanceKm(liveSelfPoint, targetIncident.location)} km`
                 : ""}
+            {responderRoute?.steps?.[0]?.instruction ? ` · ${responderRoute.steps[0].instruction}` : ""}
           </span>
           {gpsWarning ? <span className="text-amber-700">{gpsWarning}</span> : null}
         </div>

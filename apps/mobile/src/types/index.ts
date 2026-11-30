@@ -226,3 +226,20 @@ export interface NotificationPreferences {
   quiet_hours_end?: string | null;
   critical_override_locked?: boolean;
 }
+
+export interface RouteStep {
+  instruction: string;
+  roadName?: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  maneuver?: string;
+}
+
+export interface RoadRoutePath {
+  coordinates: Array<[number, number]>;
+  distanceKm: number;
+  durationMinutes: number;
+  source: "osrm_baseline" | "campus_graph";
+  avoidsNarrowRoads?: boolean;
+  steps?: RouteStep[];
+}

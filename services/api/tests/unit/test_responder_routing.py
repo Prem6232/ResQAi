@@ -118,4 +118,46 @@ def test_narrow_avoidance_can_be_disabled_and_outage_degrades_to_straight_line()
     with patch.object(OSRMProvider, "_fetch", down):
         path = _run(_provider(avoid_narrow=True))
     assert path["source"] == "campus_graph"
+
+
+def test_public_demo_osrm_skips_unsupported_narrow_roundtrip_and_formats_steps():
+    from app.routing.engine import _format_osrm_steps
+
+    calls = []
+
+    async def fake_fetch(self, client, profile, *a, exclude=None):
+        calls.append(exclude)
+        route = _route(4.4, 7)
+        route["coordinates"] = [[23.2599, 77.4126], [23.255, 77.418], [23.2332, 77.4343]]
+        route["steps"] = _format_osrm_steps(
+            [
+                {
+                    "steps": [
+                        {
+                            "name": "Hamidia Road",
+                            "distance": 420.4,
+                            "duration": 36.2,
+                            "maneuver": {"type": "depart", "modifier": "south"},
+                        },
+                        {
+                            "name": "Link Road No. 1",
+                            "distance": 1200.0,
+                            "duration": 95.0,
+                            "maneuver": {"type": "turn", "modifier": "left"},
+                        },
+                    ]
+                }
+            ]
+        )
+        return route
+
+    with patch.object(OSRMProvider, "_fetch", fake_fetch):
+        path = _run(OSRMProvider("https://router.project-osrm.org", avoid_narrow=True))
+
+    assert calls == [None]
+    assert path["source"] == "osrm_baseline"
+    assert len(path["coordinates"]) == 3
+    assert path["steps"][0]["instruction"] == "Head south onto Hamidia Road"
+    assert path["steps"][0]["distanceMeters"] == 420
+    assert path["steps"][1]["instruction"] == "Turn left onto Link Road No. 1"
     assert path["distanceKm"] > 0

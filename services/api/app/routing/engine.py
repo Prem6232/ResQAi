@@ -40,7 +40,40 @@ class StraightLineProvider:
             "source": "campus_graph",
             "liveTraffic": False,
             "guaranteedSafe": False,
+            "steps": [],
         }
+
+
+def _format_osrm_steps(legs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Build concise road maneuver instructions from OSRM leg steps."""
+    formatted: List[Dict[str, Any]] = []
+    for leg in legs or []:
+        for step in leg.get("steps") or []:
+            maneuver = step.get("maneuver") or {}
+            m_type = str(maneuver.get("type") or "continue").replace("_", " ")
+            m_mod = str(maneuver.get("modifier") or "").replace("_", " ").strip()
+            road_name = str(step.get("name") or "").strip()
+            dist_m = int(round(float(step.get("distance", 0.0) or 0.0)))
+            dur_s = int(round(float(step.get("duration", 0.0) or 0.0)))
+
+            if m_type == "depart":
+                action = f"Head {m_mod}" if m_mod else "Depart"
+            elif m_type == "arrive":
+                action = "Arrive at incident location"
+            elif m_mod:
+                action = f"{m_type.title()} {m_mod}"
+            else:
+                action = m_type.title()
+
+            instruction = f"{action} onto {road_name}" if road_name and m_type != "arrive" else action
+            formatted.append({
+                "instruction": instruction,
+                "roadName": road_name,
+                "distanceMeters": dist_m,
+                "durationSeconds": dur_s,
+                "maneuver": f"{m_type} {m_mod}".strip(),
+            })
+    return formatted
 
 
 class OSRMProvider:
@@ -81,7 +114,7 @@ class OSRMProvider:
         """Single OSRM route request. Returns a route dict, or None on NoRoute / error / bad response."""
         url = (
             f"{self.base_url}/route/v1/{profile}/"
-            f"{lng1},{lat1};{lng2},{lat2}?overview=full&geometries=geojson"
+            f"{lng1},{lat1};{lng2},{lat2}?overview=full&geometries=geojson&steps=true"
         )
         if exclude:
             url += f"&exclude={exclude}"
@@ -104,6 +137,7 @@ class OSRMProvider:
             "liveTraffic": False,
             "guaranteedSafe": False,
             "avoidsNarrowRoads": exclude == "narrow",
+            "steps": _format_osrm_steps(primary.get("legs") or []),
         }
 
     async def calculate_path(
@@ -118,9 +152,9 @@ class OSRMProvider:
         Road route for emergency vehicles.
 
         1. Fetch the plain shortest road route.
-        2. If narrow-road avoidance is on, also fetch a route with ``exclude=narrow``
-           (needs the ResQAi responder profile, see infra/osrm). Use it unless it is
-           more than ``max_detour_ratio`` times longer than the shortest route.
+        2. If narrow-road avoidance is on (and not using public router.project-osrm.org
+           which does not support custom `exclude=narrow`), also fetch `exclude=narrow`
+           and prefer it unless it exceeds `max_detour_ratio` * shortest + 0.3 km.
         3. Any failure degrades to the shortest route, then to straight line.
         """
         if not self.base_url:
@@ -128,14 +162,15 @@ class OSRMProvider:
 
         # Responders are vehicles. A foot/bike path would send them down lanes they cannot drive.
         safe_profile = "driving"
+        is_public_demo_osrm = "router.project-osrm.org" in self.base_url.lower()
         try:
             import httpx
 
-            async with httpx.AsyncClient(timeout=2.5) as client:
+            async with httpx.AsyncClient(timeout=5.0) as client:
                 shortest = await self._fetch(client, safe_profile, lat1, lng1, lat2, lng2)
                 if shortest is None:
                     return StraightLineProvider.calculate_path(lat1, lng1, lat2, lng2)
-                if not self.avoid_narrow:
+                if not self.avoid_narrow or is_public_demo_osrm:
                     return shortest
                 try:
                     main_roads = await self._fetch(

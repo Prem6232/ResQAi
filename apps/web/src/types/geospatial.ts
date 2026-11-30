@@ -4,6 +4,14 @@ export interface CampusBounds {
   srid: 4326;
 }
 
+export interface RouteStep {
+  instruction: string;
+  roadName?: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  maneuver?: string;
+}
+
 export interface RoutePath {
   coordinates: [number, number][];
   durationMinutes: number;
@@ -13,6 +21,7 @@ export interface RoutePath {
   guaranteedSafe: false;
   /** True when the route was computed with narrow lanes excluded (main roads only). */
   avoidsNarrowRoads?: boolean;
+  steps?: RouteStep[];
 }
 
 export interface DensityCell {

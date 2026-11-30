@@ -1008,6 +1008,7 @@ export const api = {
           liveTraffic: false,
           guaranteedSafe: false,
           avoidsNarrowRoads: Boolean(d.avoidsNarrowRoads),
+          steps: Array.isArray(d.steps) ? (d.steps as RoutePath["steps"]) : [],
         };
       }
     } catch {

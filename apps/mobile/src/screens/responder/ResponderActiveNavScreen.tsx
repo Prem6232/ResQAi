@@ -5,6 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
+  Linking,
   Modal,
   ScrollView,
   TextInput,
@@ -13,6 +14,7 @@ import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { COLORS, SHADOWS } from "../../theme";
 import { TacticalCampusMap, MapIncidentMarker, MapResponderMarker } from "../../components/map/TacticalCampusMap";
 import { CitizenMediaPreview } from "../../components/evidence/CitizenMediaPreview";
+import { useRoadRoute } from "../../hooks/useRoadRoute";
 import { ResponderJob, GeoPoint } from "../../types";
 import { mobileApi } from "../../services/api";
 
@@ -152,6 +154,30 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
     isOnDuty: true,
   };
 
+  const routeActive = Boolean(activeJob && targetIncidentPoint && currentStatus !== "completed");
+  const { route: roadRoute } = useRoadRoute(responderPoint, targetIncidentPoint, routeActive);
+  const routeDistanceKm = roadRoute?.distanceKm ?? activeJob?.distanceKm;
+  const routeEtaMin = roadRoute?.durationMinutes ?? activeJob?.etaMinutes;
+  const routeLabel = roadRoute
+    ? roadRoute.source === "osrm_baseline"
+      ? roadRoute.avoidsNarrowRoads
+        ? "Main-road route"
+        : "Road route"
+      : "Direct"
+    : undefined;
+  const primaryStep = roadRoute?.steps?.[0];
+  const nextTurnText = primaryStep
+    ? `${primaryStep.instruction}${primaryStep.distanceMeters > 0 ? ` · ${primaryStep.distanceMeters} m` : ""}`
+    : null;
+
+  const handleOpenExternalMaps = () => {
+    if (!targetIncidentPoint) return;
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${targetIncidentPoint.lat},${targetIncidentPoint.lng}&travelmode=driving`;
+    void Linking.openURL(url).catch(() => {
+      Alert.alert("Maps Unavailable", "Could not launch external Maps app on this device.");
+    });
+  };
+
   return (
     <View style={styles.container}>
       {/* Route Status Banner */}
@@ -202,6 +228,8 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
               ? "Mission finalized"
               : currentStatus === "arrived"
               ? "Arrived at target location"
+              : nextTurnText
+              ? nextTurnText
               : currentStatus === "accepted"
               ? `Ready to deploy toward ${targetIncidentPoint?.locationLabel || "incident"}`
               : `Proceed to ${targetIncidentPoint?.locationLabel || "incident"}`}
@@ -212,9 +240,9 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
               : currentStatus === "offered"
               ? "Review and accept the offer in the Feed tab"
               : currentStatus === "en_route"
-              ? "Follow fastest Bhopal dispatch corridor"
+              ? `${routeLabel || "Road route"}${typeof routeDistanceKm === "number" ? ` · ${routeDistanceKm.toFixed(1)} km` : ""}`
               : currentStatus === "accepted"
-              ? "Tap Start En Route before departing"
+              ? `${routeLabel ? `${routeLabel} ready · ` : ""}Tap Start En Route before departing`
               : "Unit on scene"}
           </Text>
         </View>
@@ -224,6 +252,8 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
               ? "Standby"
               : currentStatus === "arrived"
               ? "0m"
+              : typeof routeEtaMin === "number"
+              ? `${routeEtaMin} min`
               : activeJob.eta || "En route"}
           </Text>
         </View>
@@ -234,7 +264,11 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
         <View style={styles.mapArea}>
           <TacticalCampusMap
             height={280}
-            showRoute={Boolean(activeJob && currentStatus === "en_route")}
+            showRoute={routeActive}
+            routeCoordinates={roadRoute?.coordinates}
+            routeLabel={routeLabel}
+            distanceKm={routeDistanceKm}
+            etaMinutes={routeEtaMin}
             selfPoint={{ lat: responderPoint.lat, lng: responderPoint.lng }}
             targetIncident={targetIncidentPoint}
             incidents={targetIncidentPoint ? [targetIncidentPoint] : []}
@@ -251,7 +285,7 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
               </Text>
               <Text style={styles.sheetMeta}>
                 {targetIncidentPoint
-                  ? `${targetIncidentPoint.locationLabel}${activeJob?.distance ? ` · ${activeJob.distance}` : ""}`
+                  ? `${targetIncidentPoint.locationLabel}${typeof routeDistanceKm === "number" ? ` · ${routeDistanceKm.toFixed(1)} km` : activeJob?.distance ? ` · ${activeJob.distance}` : ""}`
                   : "Awaiting operator assignment on Feed"}
               </Text>
             </View>
@@ -309,6 +343,16 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
                   <Feather name="info" size={14} color="#475569" style={{ marginRight: 6 }} />
                   <Text style={styles.secBtnText}>AI Briefing</Text>
                 </TouchableOpacity>
+
+                {targetIncidentPoint ? (
+                  <TouchableOpacity
+                    style={styles.secBtn}
+                    onPress={handleOpenExternalMaps}
+                  >
+                    <Feather name="external-link" size={14} color="#0284C7" style={{ marginRight: 6 }} />
+                    <Text style={[styles.secBtnText, { color: "#0284C7" }]}>Maps</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             </>
           ) : null}

@@ -58,6 +58,7 @@ export interface LeafletMapViewProps {
   targetIncident?: MapIncidentMarker | null;
   showRoute?: boolean;
   routeCoordinates?: Array<[number, number]>;
+  routeLabel?: string;
   etaMinutes?: number;
   distanceKm?: number;
   onSelectIncident?: (incident: MapIncidentMarker) => void;
@@ -76,6 +77,7 @@ export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
   targetIncident = null,
   showRoute = false,
   routeCoordinates,
+  routeLabel,
   etaMinutes,
   distanceKm,
   onSelectIncident,
@@ -528,45 +530,48 @@ export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
       });
     }
 
-    // Draw Live Route Polyline
-    if ((showNavRoute || targetData) && targetData && targetData.lat && targetData.lng) {
+    // Draw Live Road Route Polyline
+    if (showNavRoute && targetData && targetData.lat && targetData.lng) {
       var startLat = selfData.lat || BHOPAL[0];
       var startLng = selfData.lng || BHOPAL[1];
       var endLat = targetData.lat;
       var endLng = targetData.lng;
 
-      var waypoints = [
-        [startLat, startLng],
-        [startLat + (endLat - startLat) * 0.45 + 0.0012, startLng + (endLng - startLng) * 0.45 - 0.001],
-        [startLat + (endLat - startLat) * 0.75 - 0.0008, startLng + (endLng - startLng) * 0.75 + 0.0012],
-        [endLat, endLng]
-      ];
+      var hasRoadGeometry = routePoints && routePoints.length > 1;
+      var waypoints = hasRoadGeometry
+        ? routePoints
+        : [
+            [startLat, startLng],
+            [endLat, endLng]
+          ];
 
-      if (routePoints && routePoints.length > 1) {
-        waypoints = routePoints;
-      }
-
-      L.polyline(waypoints, {
-        color: '#2563eb',
-        weight: 6,
-        opacity: 0.45,
+      var routeOuter = L.polyline(waypoints, {
+        color: hasRoadGeometry ? '#1d4ed8' : '#0284c7',
+        weight: hasRoadGeometry ? 6 : 4,
+        opacity: hasRoadGeometry ? 0.85 : 0.45,
         lineCap: 'round',
         lineJoin: 'round'
       }).addTo(map);
 
-      L.polyline(waypoints, {
-        color: '#60a5fa',
-        weight: 3.5,
-        opacity: 0.95,
-        dashArray: '6, 6',
-        lineCap: 'round'
-      }).addTo(map);
+      if (hasRoadGeometry) {
+        L.polyline(waypoints, {
+          color: '#93c5fd',
+          weight: 2.5,
+          opacity: 0.9,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
+      } else {
+        L.polyline(waypoints, {
+          color: '#38bdf8',
+          weight: 2.5,
+          opacity: 0.85,
+          dashArray: '6, 8',
+          lineCap: 'round'
+        }).addTo(map);
+      }
 
-      var group = new L.featureGroup([
-        L.marker([startLat, startLng]),
-        L.marker([endLat, endLng])
-      ]);
-      map.fitBounds(group.getBounds().pad(0.3));
+      map.fitBounds(routeOuter.getBounds().pad(0.22));
     }
 
     // Map Click Listener
@@ -657,8 +662,9 @@ export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
             <View style={styles.routePill}>
               <Feather name="navigation" size={11} color="#2563EB" />
               <Text style={styles.routeText}>
-                {distanceKm ? `${distanceKm.toFixed(1)} km` : "Routing Active"}
-                {etaMinutes ? ` · ${etaMinutes}m` : ""}
+                {routeLabel ? `${routeLabel} · ` : ""}
+                {typeof distanceKm === "number" ? `${distanceKm.toFixed(1)} km` : "Routing Active"}
+                {typeof etaMinutes === "number" ? ` · ${etaMinutes}m` : ""}
               </Text>
             </View>
           </View>
@@ -731,8 +737,9 @@ export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
                 <View style={styles.fullscreenRoutePill}>
                   <Feather name="navigation" size={14} color="#2563EB" />
                   <Text style={styles.fullscreenRouteText}>
-                    Navigating to Incident · {distanceKm ? `${distanceKm.toFixed(1)} km` : "Active"}
-                    {etaMinutes ? ` (${etaMinutes} min arrival)` : ""}
+                    {routeLabel ? `${routeLabel} · ` : "Navigating · "}
+                    {typeof distanceKm === "number" ? `${distanceKm.toFixed(1)} km` : "Active"}
+                    {typeof etaMinutes === "number" ? ` (${etaMinutes} min arrival)` : ""}
                   </Text>
                 </View>
               </View>
