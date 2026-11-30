@@ -19,7 +19,36 @@ import {
   UserProfile,
   NotificationItem,
   NotificationPreferences,
+  MediaAttachment,
 } from "../types";
+
+function resolveMobileMediaUrl(rawUrl?: string | null): string | undefined {
+  if (!rawUrl || typeof rawUrl !== "string") return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const apiOrigin = API_BASE_URL.replace(/\/api\/v1\/?$/, "").replace(/\/+$/, "");
+  return trimmed.startsWith("/") ? `${apiOrigin}${trimmed}` : `${apiOrigin}/${trimmed}`;
+}
+
+function mapMobileMediaList(rawMedia: any): MediaAttachment[] {
+  if (!Array.isArray(rawMedia)) return [];
+  return rawMedia
+    .filter((m) => m && m.id)
+    .map((m) => {
+      const kindRaw = String(m.kind || m.fileType || m.file_type || "image").toLowerCase();
+      const kind: MediaAttachment["kind"] =
+        kindRaw === "audio" || kindRaw === "video" ? kindRaw : "image";
+      return {
+        id: String(m.id),
+        kind,
+        fileName: String(m.fileName || m.file_name || "evidence"),
+        mimeType: String(m.mimeType || m.mime_type || "application/octet-stream"),
+        sizeBytes: Number(m.sizeBytes ?? m.size_bytes ?? 0),
+        url: resolveMobileMediaUrl(m.url),
+      };
+    });
+}
 
 let currentAccessToken: string | null = null;
 let currentRefreshToken: string | null = null;
@@ -547,7 +576,7 @@ export const mobileApi = {
       }),
     });
     const assetId = presign.mediaAssetId || presign.media_asset_id || "";
-    const uploadUrl = presign.uploadUrl || presign.upload_url || "";
+    const uploadUrl = resolveMobileMediaUrl(presign.uploadUrl || presign.upload_url) || "";
     if (!assetId) {
       throw new Error("Media presign failed to return mediaAssetId");
     }
@@ -871,8 +900,14 @@ export const mobileApi = {
           timeAgo: "Live dispatch",
           offerDeadline: a.offerDeadline || a.offer_deadline,
           status: a.status || "offered",
-          aiSummary: a.routeNote || a.notes || "Immediate field response requested.",
+          aiSummary: a.routeNote || a.notes || inc.description || "Immediate field response requested.",
           routeNote: a.routeNote,
+          description: inc.description ? String(inc.description) : undefined,
+          voiceTranscript:
+            inc.voiceTranscript || inc.voice_transcript
+              ? String(inc.voiceTranscript || inc.voice_transcript)
+              : undefined,
+          media: mapMobileMediaList(inc.media),
         };
       });
     } catch (e) {
@@ -901,6 +936,12 @@ export const mobileApi = {
           timeAgo: a.completedAt || a.completed_at ? "Completed" : "Closed",
           status: a.status || "completed",
           aiSummary: a.routeNote || a.notes,
+          description: inc.description ? String(inc.description) : undefined,
+          voiceTranscript:
+            inc.voiceTranscript || inc.voice_transcript
+              ? String(inc.voiceTranscript || inc.voice_transcript)
+              : undefined,
+          media: mapMobileMediaList(inc.media),
         };
       });
     } catch {

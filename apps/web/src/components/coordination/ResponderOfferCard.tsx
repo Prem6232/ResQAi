@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusIndicator } from "@/components/common/StatusIndicator";
+import { CitizenMediaGallery } from "@/components/evidence/CitizenMediaGallery";
 import type { Assignment, AssignmentIncidentSummary } from "@/types/assignment";
 import type { Incident } from "@/types/incident";
 
@@ -55,6 +56,17 @@ export function ResponderOfferCard({
         <StatusIndicator label={`${assignment.etaMinutes ?? "?"} min`} tone="neutral" />
         <StatusIndicator label={`${assignment.distanceKm ?? "?"} km`} tone="neutral" />
       </div>
+      {"media" in incident || "description" in incident || "voiceTranscript" in incident ? (
+        <div className="mt-3">
+          <CitizenMediaGallery
+            media={incident.media}
+            description={incident.description}
+            voiceTranscript={incident.voiceTranscript}
+            title="Citizen Scene Evidence"
+            compact
+          />
+        </div>
+      ) : null}
       <div className="mt-4 grid grid-cols-2 gap-2">
         <Button variant="outline" disabled={busy || remaining === 0} onClick={onDecline}>
           Decline

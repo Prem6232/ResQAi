@@ -124,7 +124,15 @@ async def execute_report_ai_pipeline(
     if audio_assets:
         try:
             primary_audio = audio_assets[0]
-            voice_output = await voice_transcriber.predict(s3_key=primary_audio.s3_key)
+            audio_bytes = (
+                primary_audio.content_bytes
+                if getattr(primary_audio, "storage_backend", None) == "db"
+                else None
+            )
+            voice_output = await voice_transcriber.predict(
+                s3_key=primary_audio.s3_key,
+                file_bytes=audio_bytes,
+            )
             is_voice_unavailable = (
                 voice_output.adapter == "unavailable"
                 or voice_output.modelVersion == "unavailable"
@@ -222,7 +230,15 @@ async def execute_report_ai_pipeline(
     if image_assets:
         try:
             primary_img = image_assets[0]
-            vision_output = await vision_detector.predict(s3_key=primary_img.s3_key)
+            image_bytes = (
+                primary_img.content_bytes
+                if getattr(primary_img, "storage_backend", None) == "db"
+                else None
+            )
+            vision_output = await vision_detector.predict(
+                s3_key=primary_img.s3_key,
+                file_bytes=image_bytes,
+            )
             is_vision_unavailable = (
                 vision_output.adapter == "unavailable"
                 or vision_output.finding == "unavailable"

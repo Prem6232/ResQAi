@@ -3,6 +3,7 @@ import { MapContainer, TileLayer } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { mapConfig } from "@/config/map.config";
 import type { LatLngExpression } from "leaflet";
+import { INTERACTIVE_MAP_PROPS, PinchZoomController } from "./PinchZoomController";
 
 export function CampusBaseMap({
   children,
@@ -18,13 +19,13 @@ export function CampusBaseMap({
   return (
     <div className="relative z-0 isolate overflow-hidden rounded-3xl" style={{ height }}>
       <MapContainer
+        {...INTERACTIVE_MAP_PROPS}
         center={center ?? [mapConfig.campusCenter.lat, mapConfig.campusCenter.lng]}
         zoom={zoom}
         className="h-full w-full"
-        scrollWheelZoom={false}
-        attributionControl
       >
         <TileLayer url={mapConfig.tileUrl} attribution={mapConfig.attribution} />
+        <PinchZoomController />
         {children}
       </MapContainer>
     </div>

@@ -1,5 +1,6 @@
 import type { GeoPoint } from "./common";
 import type { IncidentCategory, IncidentStatus, Urgency } from "./incident";
+import type { MediaAsset } from "./report";
 
 export type AssignmentStatus =
   | "offered"
@@ -21,6 +22,9 @@ export interface AssignmentIncidentSummary {
   status: IncidentStatus;
   location: GeoPoint;
   locationLabel: string;
+  description?: string;
+  voiceTranscript?: string;
+  media?: MediaAsset[];
 }
 
 export interface Assignment {

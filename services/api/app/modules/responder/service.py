@@ -35,6 +35,7 @@ from app.modules.realtime.publisher import (
     build_public_alert_payload,
 )
 from app.modules.notifications import emit_notifications_safe
+from app.modules.media.service import serialize_media_asset
 
 logger = logging.getLogger("sentinelgrid.responder.service")
 
@@ -52,6 +53,51 @@ ALLOWED_ASSIGNMENT_TRANSITIONS: Dict[str, List[str]] = {
     "failed": [],
 }
 
+def _extract_incident_citizen_evidence(loaded_inc: Incident) -> Tuple[Optional[str], Optional[str], List[Dict[str, Any]]]:
+    """Collect citizen description, AI voice transcript, and media assets for an incident."""
+    from sqlalchemy.orm import attributes
+
+    inc_state = attributes.instance_state(loaded_inc)
+    loaded_links = inc_state.dict.get("report_links") or []
+    sorted_links = sorted(
+        [l for l in loaded_links if getattr(l, "report", None) is not None],
+        key=lambda l: getattr(l.report, "created_at", None) or datetime.min,
+        reverse=True,
+    )
+
+    description: Optional[str] = None
+    voice_transcript: Optional[str] = None
+    media_items: List[Dict[str, Any]] = []
+    seen_media_ids: set = set()
+
+    for link in sorted_links:
+        rep = link.report
+        if not description and getattr(rep, "raw_text", None):
+            cleaned = str(rep.raw_text).strip()
+            if cleaned:
+                description = cleaned
+
+        rep_state = attributes.instance_state(rep)
+        if not voice_transcript:
+            loaded_ass = rep_state.dict.get("ai_assessments") or []
+            for ass in loaded_ass:
+                if getattr(ass, "pipeline_type", None) == "voice_transcription" and isinstance(ass.raw_output, dict):
+                    tr = str(ass.raw_output.get("transcript") or "").strip()
+                    if tr:
+                        voice_transcript = tr
+                        break
+
+        loaded_media = rep_state.dict.get("media_assets") or []
+        for asset in loaded_media:
+            asset_id_str = str(asset.id)
+            if asset_id_str in seen_media_ids:
+                continue
+            seen_media_ids.add(asset_id_str)
+            media_items.append(serialize_media_asset(asset).model_dump())
+
+    return description, voice_transcript, media_items
+
+
 def build_assignment_response(asg: Assignment) -> AssignmentResponse:
     """Serialize Assignment entity to schema matching frontend contract."""
     from sqlalchemy.orm import attributes
@@ -61,6 +107,7 @@ def build_assignment_response(asg: Assignment) -> AssignmentResponse:
     loaded_inc = state.dict.get("incident")
     if loaded_inc:
         lat, lng = extract_lat_lng(loaded_inc.location)
+        description, voice_transcript, media_items = _extract_incident_citizen_evidence(loaded_inc)
         incident_dict = {
             "id": str(loaded_inc.id),
             "publicCode": loaded_inc.public_code,
@@ -70,6 +117,10 @@ def build_assignment_response(asg: Assignment) -> AssignmentResponse:
             "status": loaded_inc.status,
             "location": {"lat": lat, "lng": lng},
             "locationLabel": loaded_inc.location_label or "Campus Area",
+            "description": description,
+            "voiceTranscript": voice_transcript,
+            "voice_transcript": voice_transcript,
+            "media": media_items,
         }
 
     offered_iso = asg.offered_at.replace(tzinfo=timezone.utc).isoformat() if asg.offered_at else datetime.now(timezone.utc).isoformat()
@@ -234,7 +285,8 @@ async def get_active_assignments_for_user(db: AsyncSession, user: User) -> List[
     stmt = (
         select(Assignment)
         .options(
-            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.media_assets),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.ai_assessments),
             selectinload(Assignment.events),
         )
         .where(
@@ -289,7 +341,11 @@ async def get_assignment_history_for_user(db: AsyncSession, user: User) -> List[
 
     stmt = (
         select(Assignment)
-        .options(selectinload(Assignment.incident), selectinload(Assignment.events))
+        .options(
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.media_assets),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.ai_assessments),
+            selectinload(Assignment.events),
+        )
         .where(
             Assignment.responder_id == profile.id,
             Assignment.status.in_(["completed", "failed", "cancelled", "declined", "expired"])
@@ -321,7 +377,8 @@ async def respond_to_assignment_offer(
     stmt = (
         select(Assignment)
         .options(
-            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.media_assets),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.ai_assessments),
             selectinload(Assignment.incident).selectinload(Incident.assignments),
             selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),
             selectinload(Assignment.events),
@@ -483,7 +540,8 @@ async def update_assignment_status_action(
     stmt = (
         select(Assignment)
         .options(
-            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.media_assets),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.ai_assessments),
             selectinload(Assignment.incident).selectinload(Incident.assignments),
             selectinload(Assignment.events),
             selectinload(Assignment.responder).selectinload(ResponderProfile.assignments),

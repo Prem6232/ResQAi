@@ -11,6 +11,7 @@ import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { COLORS, SHADOWS } from "../../theme";
 import { ResponderJob, GeoPoint } from "../../types";
 import { TacticalCampusMap, MapIncidentMarker, MapResponderMarker } from "../../components/map/TacticalCampusMap";
+import { CitizenMediaPreview } from "../../components/evidence/CitizenMediaPreview";
 
 interface ResponderFeedScreenProps {
   isOnDuty: boolean;
@@ -193,6 +194,13 @@ export const ResponderFeedScreen: React.FC<ResponderFeedScreenProps> = ({
               </View>
             )}
 
+            <CitizenMediaPreview
+              media={featuredJob.media}
+              description={featuredJob.description}
+              voiceTranscript={featuredJob.voiceTranscript}
+              compact
+            />
+
             {/* Buttons: Decline | Accept */}
             <View style={styles.actionRow}>
               <TouchableOpacity
@@ -227,6 +235,12 @@ export const ResponderFeedScreen: React.FC<ResponderFeedScreenProps> = ({
             </View>
             <Text style={styles.activeTitle}>{featuredJob.title}</Text>
             <Text style={styles.activeLocation}>{featuredJob.locationLabel}</Text>
+            <CitizenMediaPreview
+              media={featuredJob.media}
+              description={featuredJob.description}
+              voiceTranscript={featuredJob.voiceTranscript}
+              compact
+            />
             <Text style={styles.activeHint}>Switch to Active Navigation tab for live Bhopal routing.</Text>
           </View>
         ) : (

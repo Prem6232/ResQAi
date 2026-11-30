@@ -10,6 +10,7 @@ import {
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { Incident } from "@/types/incident";
 import type { ResponderProfile } from "@/types/responder";
+import { CitizenMediaGallery } from "@/components/evidence/CitizenMediaGallery";
 import { FireSmokeEvidenceCard } from "@/components/evidence/FireSmokeEvidenceCard";
 import { Button } from "@/components/ui/button";
 import { HumanOversightReviewModal } from "@/features/operator/components/HumanOversightReviewModal";
@@ -275,6 +276,13 @@ export function OperatorCommandCenter() {
 
           {incident ? (
             <div className="space-y-4">
+              {/* Citizen Submitted Image & Voice Media */}
+              <CitizenMediaGallery
+                media={(detail?.linkedReports ?? []).flatMap((r) => r.media ?? [])}
+                description={detail?.linkedReports?.[0]?.text}
+                title="Citizen Photos & Voice"
+              />
+
               {/* Vision Assessment */}
               <FireSmokeEvidenceCard vision={detail?.evidence?.vision} />
 

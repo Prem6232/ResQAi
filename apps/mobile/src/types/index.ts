@@ -80,6 +80,15 @@ export interface CitizenReport {
   voiceTranscript?: string;
 }
 
+export interface MediaAttachment {
+  id: string;
+  kind: "image" | "audio" | "video";
+  fileName: string;
+  mimeType: string;
+  sizeBytes?: number;
+  url?: string;
+}
+
 export interface ResponderJob {
   id: string;
   incidentNumber: number;
@@ -98,6 +107,9 @@ export interface ResponderJob {
   status: "offered" | "accepted" | "en_route" | "arrived" | "completed" | "declined" | "failed" | "expired" | "cancelled";
   aiSummary?: string;
   routeNote?: string;
+  description?: string;
+  voiceTranscript?: string;
+  media?: MediaAttachment[];
 }
 
 export interface ResponderProfile {

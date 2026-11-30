@@ -13,6 +13,7 @@ import { routes } from "@/config/routes.config";
 import { useGeolocation } from "@/hooks/useGeolocation";
 import { useLiveEvents } from "@/hooks/useLiveEvents";
 import { OfferNotificationModal } from "@/features/responder/components/OfferNotificationModal";
+import { CitizenMediaGallery } from "@/components/evidence/CitizenMediaGallery";
 
 export function ResponderDashboard() {
   const { events } = useLiveEvents();
@@ -134,6 +135,15 @@ export function ResponderDashboard() {
             </div>
             <h3 className="mt-1 font-display text-lg font-bold">{activeMission.incident.title}</h3>
             <p className="text-sm text-ink-700/60">{activeMission.incident.locationLabel}</p>
+            <div className="mt-3">
+              <CitizenMediaGallery
+                media={activeMission.incident.media}
+                description={activeMission.incident.description}
+                voiceTranscript={activeMission.incident.voiceTranscript}
+                title="Citizen Scene Evidence"
+                compact
+              />
+            </div>
             <Button asChild className="mt-4 w-full" variant="dark">
               <Link to={routes.responder.active}>Open Active Mission</Link>
             </Button>

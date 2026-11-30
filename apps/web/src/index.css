@@ -56,4 +56,6 @@
 .leaflet-container {
   font-family: inherit;
   background: #dce6df;
+  touch-action: none;
+  overscroll-behavior: contain;
 }

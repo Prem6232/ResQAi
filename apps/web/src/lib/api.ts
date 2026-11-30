@@ -15,7 +15,34 @@ import type { EvidenceAssessment } from "@/types/ai-evidence";
 import type { RoutePath } from "@/types/geospatial";
 import type { NotificationListResponse, NotificationPreferences } from "@/types/notification";
 import { http } from "@/lib/axios";
+import { apiConfig } from "@/config/api.config";
 import { buildStraightLineRoute, sanitizeToBhopal } from "@/components/maps/liveResponderMapUtils";
+
+function resolveApiMediaUrl(rawUrl?: unknown): string | undefined {
+  if (typeof rawUrl !== "string") return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(apiConfig.baseUrl)) {
+    const origin = new URL(apiConfig.baseUrl).origin;
+    return trimmed.startsWith("/") ? `${origin}${trimmed}` : `${origin}/${trimmed}`;
+  }
+  return trimmed;
+}
+
+function mapMediaAsset(m: RawRecord): MediaAsset {
+  const kindRaw = String(m.kind || m.fileType || m.file_type || "image").toLowerCase();
+  const kind: MediaAsset["kind"] =
+    kindRaw === "audio" || kindRaw === "video" ? kindRaw : "image";
+  return {
+    id: String(m.id),
+    kind,
+    fileName: String(m.fileName || m.file_name || "evidence"),
+    mimeType: String(m.mimeType || m.mime_type || "application/octet-stream"),
+    sizeBytes: Number(m.sizeBytes ?? m.size_bytes ?? 0),
+    url: resolveApiMediaUrl(m.url),
+  };
+}
 
 export interface AnalyticsSummary {
   totalIncidents: number;
@@ -179,7 +206,9 @@ function mapReport(r: RawRecord): Report {
     text: String(r.text || r.raw_text || ""),
     location: loc,
     locationLabel: String(r.locationLabel || r.location_label || "Bhopal City"),
-    media: (Array.isArray(r.media) ? r.media : []) as MediaAsset[],
+    media: Array.isArray(r.media)
+      ? (r.media as RawRecord[]).map(mapMediaAsset)
+      : [],
     processingState: (r.processingState || r.processing_state || "received") as Report["processingState"],
     deliveryState: (r.deliveryState || r.delivery_state || "received_by_server") as Report["deliveryState"],
     incidentId: r.incidentId || r.incident_id ? String(r.incidentId || r.incident_id) : undefined,
@@ -259,6 +288,14 @@ function mapAssignment(a: RawRecord): Assignment {
             accuracyMeters: incLoc.accuracyMeters,
           }),
           locationLabel: String(rawInc.locationLabel || rawInc.location_label || "Bhopal City"),
+          description: rawInc.description ? String(rawInc.description) : undefined,
+          voiceTranscript:
+            rawInc.voiceTranscript || rawInc.voice_transcript
+              ? String(rawInc.voiceTranscript || rawInc.voice_transcript)
+              : undefined,
+          media: Array.isArray(rawInc.media)
+            ? (rawInc.media as RawRecord[]).map(mapMediaAsset)
+            : [],
         }
       : undefined,
     synthetic: Boolean(a.synthetic ?? false),
@@ -519,7 +556,7 @@ export const api = {
       });
       const data = res.data as RawRecord;
       const assetId = String(data.mediaAssetId || data.media_asset_id || "");
-      const uploadUrl = String(data.uploadUrl || data.upload_url || "");
+      const uploadUrl = resolveApiMediaUrl(data.uploadUrl || data.upload_url) || "";
       if (uploadUrl) {
         const putRes = await fetch(uploadUrl, {
           method: "PUT",
@@ -537,6 +574,15 @@ export const api = {
       return null;
     } catch {
       return null;
+    }
+  },
+
+  async getMediaUrl(mediaId: string): Promise<string | undefined> {
+    try {
+      const res = await http.get(`/media/${mediaId}/url`);
+      return resolveApiMediaUrl((res.data as RawRecord)?.url);
+    } catch {
+      return undefined;
     }
   },
 

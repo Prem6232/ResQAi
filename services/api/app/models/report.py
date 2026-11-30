@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, Text, Boolean, Integer, DateTime, ForeignKey
+from sqlalchemy import Column, String, Text, Boolean, Integer, DateTime, ForeignKey, LargeBinary
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, deferred
 from geoalchemy2 import Geometry
 from app.core.database import Base
 
@@ -39,8 +39,10 @@ class MediaAsset(Base):
     file_type = Column(String(50), nullable=False) # image, audio, video
     file_name = Column(String(255), nullable=True)
     s3_key = Column(String(500), nullable=False)
+    storage_backend = Column(String(20), default="s3", server_default="s3", nullable=False) # s3, db
     file_size_bytes = Column(Integer, nullable=True)
     mime_type = Column(String(100), nullable=True)
+    content_bytes = deferred(Column(LargeBinary, nullable=True))
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     report = relationship("Report", back_populates="media_assets")

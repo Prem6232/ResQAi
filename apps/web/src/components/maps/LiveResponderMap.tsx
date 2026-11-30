@@ -14,6 +14,7 @@ import type { RoutePath } from "@/types/geospatial";
 import { Button } from "@/components/ui/button";
 import { IncidentMarker } from "./IncidentMarker";
 import { PerimeterPolygon } from "./PerimeterPolygon";
+import { INTERACTIVE_MAP_PROPS, PinchZoomController } from "./PinchZoomController";
 import { ResponderMarker } from "./ResponderMarker";
 import { RoutePolyline } from "./RoutePolyline";
 import {
@@ -475,13 +476,13 @@ export function LiveResponderMap({
 
       <div className="relative z-0 isolate overflow-hidden rounded-2xl border border-black/5" style={{ height: resolvedHeight }}>
         <MapContainer
+          {...INTERACTIVE_MAP_PROPS}
           center={initialCenter}
           zoom={mode === "control_room" ? 15 : mapConfig.defaultZoom}
           className="h-full w-full"
-          scrollWheelZoom={false}
-          attributionControl
         >
           <TileLayer url={mapConfig.tileUrl} attribution={mapConfig.attribution} />
+          <PinchZoomController />
           <MapViewportSync
             focusId={focusId}
             focusPoint={focusPoint}

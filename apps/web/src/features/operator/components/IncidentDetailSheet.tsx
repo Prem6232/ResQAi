@@ -1,6 +1,7 @@
 import type { IncidentDetail } from "@/lib/api";
 import type { Incident } from "@/types/incident";
 import { AIEvidenceBadge } from "@/components/evidence/AIEvidenceBadge";
+import { CitizenMediaGallery } from "@/components/evidence/CitizenMediaGallery";
 import { FireSmokeEvidenceCard } from "@/components/evidence/FireSmokeEvidenceCard";
 import { DuplicateResolutionPanel } from "./DuplicateResolutionPanel";
 import { IncidentTimeline } from "@/components/coordination/IncidentTimeline";
@@ -80,11 +81,14 @@ export function IncidentDetailSheet({
         {linkedReports.length > 0 ? (
           <ul className="space-y-2">
             {linkedReports.map((r) => (
-              <li key={r.id} className="rounded-2xl border border-black/5 p-3">
+              <li key={r.id} className="space-y-2 rounded-2xl border border-black/5 p-3">
                 <p className="font-medium">{r.text || "SOS emergency trigger"}</p>
                 <p className="mt-1 text-xs text-ink-700/50">
                   Channel: {r.channel} · {formatRelative(r.createdAt)} · AI: {r.processingState.replaceAll("_", " ")}
                 </p>
+                {r.media && r.media.length > 0 ? (
+                  <CitizenMediaGallery media={r.media} title="Submitted Media" compact />
+                ) : null}
               </li>
             ))}
           </ul>

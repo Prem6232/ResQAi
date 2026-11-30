@@ -16,7 +16,7 @@ from app.modules.realtime.publisher import broadcast_outbox_event, build_public_
 from app.modules.notifications import emit_notifications_safe
 from app.models.entities import Report, Incident, IncidentReport, MediaAsset, TrustedContact, User, AuditLog
 from app.modules.media.schemas import MediaAssetResponse
-from app.modules.media.service import get_media_url
+from app.modules.media.service import serialize_media_asset
 from app.modules.citizen.schemas import (
     GeoPointInput,
     SOSRequest,
@@ -63,19 +63,7 @@ def build_report_response(report: Report) -> ReportResponse:
     loaded_media = state.dict.get("media_assets")
     if loaded_media:
         for m in loaded_media:
-            media_items.append(
-                MediaAssetResponse(
-                    id=str(m.id),
-                    kind=m.file_type,
-                    fileName=m.file_name or "evidence",
-                    file_name=m.file_name or "evidence",
-                    mimeType=m.mime_type or "application/octet-stream",
-                    mime_type=m.mime_type or "application/octet-stream",
-                    sizeBytes=m.file_size_bytes or 0,
-                    size_bytes=m.file_size_bytes or 0,
-                    url=None, # Loaded on-demand
-                )
-            )
+            media_items.append(serialize_media_asset(m))
 
     incident_id = None
     incident_status = None

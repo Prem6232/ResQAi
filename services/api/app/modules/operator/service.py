@@ -1394,7 +1394,8 @@ async def dispatch_responder_offer(
             select(Incident)
             .options(
                 selectinload(Incident.assignments),
-                selectinload(Incident.report_links).selectinload(IncidentReport.report),
+                selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.media_assets),
+                selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.ai_assessments),
             )
             .where(Incident.id == inc_uuid)
         )
@@ -1403,7 +1404,8 @@ async def dispatch_responder_offer(
             select(Incident)
             .options(
                 selectinload(Incident.assignments),
-                selectinload(Incident.report_links).selectinload(IncidentReport.report),
+                selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.media_assets),
+                selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.ai_assessments),
             )
             .where(Incident.public_code == incident_id)
         )
@@ -1597,7 +1599,11 @@ async def dispatch_responder_offer(
 
     load_stmt = (
         select(Assignment)
-        .options(selectinload(Assignment.incident), selectinload(Assignment.events))
+        .options(
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.media_assets),
+            selectinload(Assignment.incident).selectinload(Incident.report_links).selectinload(IncidentReport.report).selectinload(Report.ai_assessments),
+            selectinload(Assignment.events),
+        )
         .where(Assignment.id == assignment.id)
     )
     return (await db.execute(load_stmt)).scalar_one()

@@ -6,11 +6,13 @@ import {
   TouchableOpacity,
   Alert,
   Modal,
+  ScrollView,
   TextInput,
 } from "react-native";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { COLORS, SHADOWS } from "../../theme";
 import { TacticalCampusMap, MapIncidentMarker, MapResponderMarker } from "../../components/map/TacticalCampusMap";
+import { CitizenMediaPreview } from "../../components/evidence/CitizenMediaPreview";
 import { ResponderJob, GeoPoint } from "../../types";
 import { mobileApi } from "../../services/api";
 
@@ -227,81 +229,91 @@ export const ResponderActiveNavScreen: React.FC<ResponderActiveNavScreenProps> =
         </View>
       </View>
 
-      {/* High Performance Vector Tactical Navigation Map */}
-      <View style={styles.mapArea}>
-        <TacticalCampusMap
-          height={320}
-          showRoute={Boolean(activeJob && currentStatus === "en_route")}
-          selfPoint={{ lat: responderPoint.lat, lng: responderPoint.lng }}
-          targetIncident={targetIncidentPoint}
-          incidents={targetIncidentPoint ? [targetIncidentPoint] : []}
-          responders={[responderPoint]}
-        />
-      </View>
-
-      {/* Bottom Mission Control Sheet */}
-      <View style={styles.bottomSheet}>
-        <View style={styles.sheetHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.sheetTitle} numberOfLines={1}>
-              {targetIncidentPoint ? targetIncidentPoint.title : "No Active Dispatch"}
-            </Text>
-            <Text style={styles.sheetMeta}>
-              {targetIncidentPoint
-                ? `${targetIncidentPoint.locationLabel}${activeJob?.distance ? ` · ${activeJob.distance}` : ""}`
-                : "Awaiting operator assignment on Feed"}
-            </Text>
-          </View>
-          <View style={styles.liveTag}>
-            <View style={styles.pulseGreenDot} />
-            <Text style={styles.liveTagText}>GPS LIVE</Text>
-          </View>
+      {/* High Performance Vector Tactical Navigation Map & Controls */}
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
+        <View style={styles.mapArea}>
+          <TacticalCampusMap
+            height={280}
+            showRoute={Boolean(activeJob && currentStatus === "en_route")}
+            selfPoint={{ lat: responderPoint.lat, lng: responderPoint.lng }}
+            targetIncident={targetIncidentPoint}
+            incidents={targetIncidentPoint ? [targetIncidentPoint] : []}
+            responders={[responderPoint]}
+          />
         </View>
 
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={!activeJob || currentStatus === "offered" ? onGoToFeed : handleArrived}
-          style={[
-            styles.actionBtn,
-            (!activeJob || currentStatus === "completed") && styles.actionBtnCompleted,
-            currentStatus === "arrived" && styles.actionBtnArrived,
-          ]}
-        >
-          <Text style={styles.actionBtnText}>
-            {!activeJob
-              ? "View Dispatch Feed"
-              : currentStatus === "offered"
-              ? "Review Offer on Feed"
-              : currentStatus === "completed"
-              ? "✓ Mission Finalized"
-              : currentStatus === "arrived"
-              ? "✓ Complete Mission & Close Incident"
-              : currentStatus === "en_route"
-              ? "Mark Arrived on Scene"
-              : "Start En Route Navigation"}
-          </Text>
-        </TouchableOpacity>
-
-        {activeJob ? (
-          <View style={styles.secondaryActionsRow}>
-            <TouchableOpacity
-              style={styles.secBtn}
-              onPress={() => setNotesModalVisible(true)}
-            >
-              <Feather name="edit-3" size={14} color="#475569" style={{ marginRight: 6 }} />
-              <Text style={styles.secBtnText}>Add Field Notes</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.secBtn}
-              onPress={() => setDetailsModalVisible(true)}
-            >
-              <Feather name="info" size={14} color="#475569" style={{ marginRight: 6 }} />
-              <Text style={styles.secBtnText}>AI Briefing</Text>
-            </TouchableOpacity>
+        {/* Bottom Mission Control Sheet */}
+        <View style={styles.bottomSheet}>
+          <View style={styles.sheetHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sheetTitle} numberOfLines={1}>
+                {targetIncidentPoint ? targetIncidentPoint.title : "No Active Dispatch"}
+              </Text>
+              <Text style={styles.sheetMeta}>
+                {targetIncidentPoint
+                  ? `${targetIncidentPoint.locationLabel}${activeJob?.distance ? ` · ${activeJob.distance}` : ""}`
+                  : "Awaiting operator assignment on Feed"}
+              </Text>
+            </View>
+            <View style={styles.liveTag}>
+              <View style={styles.pulseGreenDot} />
+              <Text style={styles.liveTagText}>GPS LIVE</Text>
+            </View>
           </View>
-        ) : null}
-      </View>
+
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={!activeJob || currentStatus === "offered" ? onGoToFeed : handleArrived}
+            style={[
+              styles.actionBtn,
+              (!activeJob || currentStatus === "completed") && styles.actionBtnCompleted,
+              currentStatus === "arrived" && styles.actionBtnArrived,
+            ]}
+          >
+            <Text style={styles.actionBtnText}>
+              {!activeJob
+                ? "View Dispatch Feed"
+                : currentStatus === "offered"
+                ? "Review Offer on Feed"
+                : currentStatus === "completed"
+                ? "✓ Mission Finalized"
+                : currentStatus === "arrived"
+                ? "✓ Complete Mission & Close Incident"
+                : currentStatus === "en_route"
+                ? "Mark Arrived on Scene"
+                : "Start En Route Navigation"}
+            </Text>
+          </TouchableOpacity>
+
+          {activeJob ? (
+            <>
+              <CitizenMediaPreview
+                media={activeJob.media}
+                description={activeJob.description}
+                voiceTranscript={activeJob.voiceTranscript}
+                compact
+              />
+              <View style={styles.secondaryActionsRow}>
+                <TouchableOpacity
+                  style={styles.secBtn}
+                  onPress={() => setNotesModalVisible(true)}
+                >
+                  <Feather name="edit-3" size={14} color="#475569" style={{ marginRight: 6 }} />
+                  <Text style={styles.secBtnText}>Add Field Notes</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.secBtn}
+                  onPress={() => setDetailsModalVisible(true)}
+                >
+                  <Feather name="info" size={14} color="#475569" style={{ marginRight: 6 }} />
+                  <Text style={styles.secBtnText}>AI Briefing</Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : null}
+        </View>
+      </ScrollView>
 
       {/* Field Notes Modal */}
       <Modal visible={notesModalVisible} transparent animationType="fade">

@@ -12,6 +12,7 @@ import type { Assignment } from "@/types/assignment";
 import { StatusIndicator } from "@/components/common/StatusIndicator";
 import { useGeolocation } from "@/hooks/useGeolocation";
 import { useLiveEvents } from "@/hooks/useLiveEvents";
+import { CitizenMediaGallery } from "@/components/evidence/CitizenMediaGallery";
 
 export function ResponderTaskView() {
   const { events } = useLiveEvents();
@@ -134,6 +135,16 @@ export function ResponderTaskView() {
           <StatusIndicator label={statusLabel} tone={statusTone} />
         </div>
         {error ? <p className="mt-2 text-xs text-sos-600">{error}</p> : null}
+        {assignment.status !== "offered" ? (
+          <div className="mt-3">
+            <CitizenMediaGallery
+              media={incident.media}
+              description={incident.description}
+              voiceTranscript={incident.voiceTranscript}
+              title="Citizen Scene Evidence"
+            />
+          </div>
+        ) : null}
         <div className="mt-4">
           {assignment.status === "offered" ? (
             <ResponderOfferCard

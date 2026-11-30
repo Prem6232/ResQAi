@@ -109,9 +109,43 @@ def _assert_secure_production_config() -> None:
             raise RuntimeError(msg)
 
 
+async def _ensure_media_storage_columns() -> None:
+    """Safely add fallback media storage columns on existing Postgres/SQLite databases."""
+    from sqlalchemy import text
+    from app.core.database import engine
+
+    try:
+        async with engine.begin() as conn:
+            dialect = (conn.dialect.name or "").lower()
+            if dialect == "sqlite":
+                cols = {
+                    row[1]
+                    for row in (await conn.execute(text("PRAGMA table_info(media_assets)"))).fetchall()
+                }
+                if "storage_backend" not in cols:
+                    await conn.execute(
+                        text("ALTER TABLE media_assets ADD COLUMN storage_backend VARCHAR(20) NOT NULL DEFAULT 's3'")
+                    )
+                if "content_bytes" not in cols:
+                    await conn.execute(text("ALTER TABLE media_assets ADD COLUMN content_bytes BLOB"))
+            else:
+                await conn.execute(
+                    text(
+                        "ALTER TABLE media_assets "
+                        "ADD COLUMN IF NOT EXISTS storage_backend VARCHAR(20) NOT NULL DEFAULT 's3'"
+                    )
+                )
+                await conn.execute(
+                    text("ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS content_bytes BYTEA")
+                )
+    except Exception as exc:
+        _main_logger.warning("Media schema migration check skipped: %s", exc)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     _assert_secure_production_config()
+    await _ensure_media_storage_columns()
     await _assert_no_demo_credentials_in_production()
     readiness = check_ai_readiness()
     if settings.AI_ADAPTER_MODE != "mock" and not readiness["ai_ready"]:
