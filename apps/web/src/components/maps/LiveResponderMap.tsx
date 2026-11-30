@@ -13,8 +13,9 @@ import type { ResponderAvailability, ResponderProfile } from "@/types/responder"
 import type { RoutePath } from "@/types/geospatial";
 import { Button } from "@/components/ui/button";
 import { IncidentMarker } from "./IncidentMarker";
+import { INTERACTIVE_MAP_PROPS } from "./mapConstants";
 import { PerimeterPolygon } from "./PerimeterPolygon";
-import { INTERACTIVE_MAP_PROPS, PinchZoomController } from "./PinchZoomController";
+import { PinchZoomController } from "./PinchZoomController";
 import { ResponderMarker } from "./ResponderMarker";
 import { RoutePolyline } from "./RoutePolyline";
 import {

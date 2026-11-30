@@ -3,7 +3,8 @@ import { MapContainer, TileLayer } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { mapConfig } from "@/config/map.config";
 import type { LatLngExpression } from "leaflet";
-import { INTERACTIVE_MAP_PROPS, PinchZoomController } from "./PinchZoomController";
+import { INTERACTIVE_MAP_PROPS } from "./mapConstants";
+import { PinchZoomController } from "./PinchZoomController";
 
 export function CampusBaseMap({
   children,

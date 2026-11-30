@@ -16,3 +16,19 @@ export function polygonLngLatToLatLng(points: number[][]): [number, number][] {
     .filter((pt) => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])))
     .map((pt) => [Number(pt[1]), Number(pt[0])]);
 }
+
+/**
+ * Shared Leaflet MapContainer props enabling smooth two-finger pinch zoom
+ * across both touchscreens (`touchZoom`) and laptop trackpads (`scrollWheelZoom`
+ * for `ctrl+wheel` pinch gestures), without bouncing back at zoom limits.
+ */
+export const INTERACTIVE_MAP_PROPS = {
+  touchZoom: true,
+  scrollWheelZoom: true,
+  bounceAtZoomLimits: false,
+  zoomSnap: 0.25,
+  zoomDelta: 1,
+  wheelDebounceTime: 25,
+  wheelPxPerZoomLevel: 60,
+  attributionControl: true,
+} as const;

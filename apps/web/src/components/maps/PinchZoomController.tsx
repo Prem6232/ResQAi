@@ -1,22 +1,6 @@
 import { useEffect } from "react";
 import { useMap } from "react-leaflet";
 
-/**
- * Shared Leaflet MapContainer props enabling smooth two-finger pinch zoom
- * across both touchscreens (`touchZoom`) and laptop trackpads (`scrollWheelZoom`
- * for `ctrl+wheel` pinch gestures), without bouncing back at zoom limits.
- */
-export const INTERACTIVE_MAP_PROPS = {
-  touchZoom: true,
-  scrollWheelZoom: true,
-  bounceAtZoomLimits: false,
-  zoomSnap: 0.25,
-  zoomDelta: 1,
-  wheelDebounceTime: 25,
-  wheelPxPerZoomLevel: 60,
-  attributionControl: true,
-} as const;
-
 type GestureLikeEvent = Event & {
   scale?: number;
   clientX?: number;
