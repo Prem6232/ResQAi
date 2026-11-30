@@ -1,8 +1,14 @@
 import math
 from typing import Optional, Dict, Any, List, Tuple
-from shapely.geometry import Point, Polygon, shape, mapping
-from shapely import wkb, wkt
-from geoalchemy2.elements import WKBElement
+try:
+    from shapely.geometry import Point, Polygon, shape, mapping
+    from shapely import wkb, wkt
+except ImportError:  # Standalone ML server environment without geospatial DB deps
+    Point = Polygon = shape = mapping = wkb = wkt = None  # type: ignore[assignment]
+try:
+    from geoalchemy2.elements import WKBElement
+except ImportError:  # Standalone ML server environment
+    WKBElement = type("_MissingWKBElement", (), {})  # type: ignore[misc,assignment]
 from app.common.schemas import GeoPoint
 
 def point_to_wkt(lat: float, lng: float, srid: int = 4326) -> str:
