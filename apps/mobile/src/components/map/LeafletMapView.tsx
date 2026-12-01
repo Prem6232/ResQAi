@@ -15,6 +15,7 @@ import { WebView, WebViewMessageEvent } from "react-native-webview";
 import { Feather } from "@expo/vector-icons";
 import { COLORS } from "../../theme";
 import { GeoPoint, IncidentCategory, IncidentUrgency } from "../../types";
+import { useOperatingArea } from "../../hooks/useOperatingArea";
 
 export const BHOPAL_CENTER: GeoPoint = {
   lat: 23.2599,
@@ -67,6 +68,7 @@ export interface LeafletMapViewProps {
   interactive?: boolean;
   mapStyle?: "standard" | "satellite" | "dark";
   allowFullscreen?: boolean;
+  boundaryPolygon?: Array<[number, number]>;
 }
 
 export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
@@ -85,8 +87,10 @@ export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
   onMapClick,
   interactive = true,
   allowFullscreen = true,
+  boundaryPolygon,
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const liveBoundary = useOperatingArea(boundaryPolygon);
   const webViewRef = useRef<any>(null);
   const fullscreenWebViewRef = useRef<any>(null);
   const WebViewComponent = WebView as any;
@@ -111,6 +115,7 @@ export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
     const serializedTarget = JSON.stringify(targetIncident);
     const serializedLandmarks = JSON.stringify(bhopalLandmarks);
     const serializedRouteCoords = JSON.stringify(routeCoordinates || null);
+    const serializedBoundary = JSON.stringify(liveBoundary);
 
     return `<!DOCTYPE html>
 <html>
@@ -423,19 +428,14 @@ export const LeafletMapView: React.FC<LeafletMapViewProps> = ({
       subdomains: ['a', 'b', 'c']
     }).addTo(map);
 
-    // Bhopal Metropolitan Geofence Boundary Polygon
-    var bhopalBoundary = [
-      [23.3300, 77.3100],
-      [23.3300, 77.5100],
-      [23.1700, 77.5100],
-      [23.1700, 77.3100]
-    ];
+    // Dynamic Bhopal Metropolitan Geofence Boundary Polygon (synced from Admin)
+    var bhopalBoundary = ${serializedBoundary};
     L.polygon(bhopalBoundary, {
-      color: '#0284c7',
-      weight: 1.5,
+      color: '#0F8A7A',
+      weight: 2,
       dashArray: '4, 4',
-      fillColor: '#0284c7',
-      fillOpacity: 0.04
+      fillColor: '#0F8A7A',
+      fillOpacity: 0.05
     }).addTo(map);
 
     // Notify React Native

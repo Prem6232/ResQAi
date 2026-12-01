@@ -1126,6 +1126,20 @@ export const mobileApi = {
     }
   },
 
+  async getOperatingArea(): Promise<Array<[number, number]> | null> {
+    if (!currentAccessToken) return null;
+    try {
+      const res = await this.request<{ polygon?: number[][] }>("/operating-area");
+      if (!Array.isArray(res?.polygon) || res.polygon.length < 3) return null;
+      const latLngs: Array<[number, number]> = res.polygon
+        .filter((pt) => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])))
+        .map((pt) => [Number(pt[1]), Number(pt[0])]);
+      return latLngs.length >= 3 ? latLngs : null;
+    } catch {
+      return null;
+    }
+  },
+
   // 8. Notification Inbox, Device Tokens & Preferences
   async getNotifications(
     limit = 50,

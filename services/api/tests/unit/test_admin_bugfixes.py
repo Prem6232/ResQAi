@@ -114,3 +114,21 @@ def test_audit_log_out_emits_explicit_utc_timezone_for_real_local_clock():
     assert out.created_at.tzinfo == timezone.utc
     dumped = out.model_dump_json(by_alias=True)
     assert "Z" in dumped or "+00:00" in dumped
+
+
+def test_operating_area_update_targets_public_and_operator_channels():
+    from app.models.outbox import OutboxEvent
+    from app.modules.realtime.publisher import PUBLIC_EVENT_TYPES, get_target_channels_for_event
+
+    assert "operating_area.updated" in PUBLIC_EVENT_TYPES
+    ev = OutboxEvent(
+        id=uuid.uuid4(),
+        aggregate_type="OperatingArea",
+        aggregate_id=uuid.uuid4(),
+        event_type="operating_area.updated",
+        payload={"name": "Custom Bhopal Zone", "polygon": [[77.3, 23.16], [77.5, 23.16], [77.5, 23.35]], "broadcast_public": True},
+    )
+    internal_channels, redis_channels = get_target_channels_for_event(ev)
+    assert "operator:all" in internal_channels
+    assert "public:all" in internal_channels
+    assert "sentinelgrid:ws:public" in redis_channels

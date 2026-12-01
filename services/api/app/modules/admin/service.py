@@ -10,6 +10,7 @@ from app.models.responder import ResponderProfile
 from app.models.operating_area import OperatingArea
 from app.models.audit import AuditLog
 from app.models.user import User
+from app.core.outbox import create_outbox_event
 from app.common.spatial import (
     wkb_to_geopoint,
     wkb_to_geojson_polygon,
@@ -288,7 +289,10 @@ async def update_campus_operating_area(
 
     stmt = select(OperatingArea).where(OperatingArea.is_active == True).order_by(OperatingArea.created_at.desc())
     result = await session.execute(stmt)
-    area = result.scalar_one_or_none()
+    active_areas = list(result.scalars().all())
+    area = active_areas[0] if active_areas else None
+    for extra in active_areas[1:]:
+        extra.is_active = False
 
     area_name = req.name or (area.name if area else "Bhopal Metropolitan Safety Grid")
     if area:
@@ -301,6 +305,7 @@ async def update_campus_operating_area(
             is_active=True,
         )
         session.add(area)
+        await session.flush()
 
     audit = AuditLog(
         user_id=admin_user.id,
@@ -312,11 +317,35 @@ async def update_campus_operating_area(
         ip_address=ip_address,
     )
     session.add(audit)
+    geojson_dict = wkb_to_geojson_polygon(area.boundary) or geojson_to_use
+    coords = geojson_dict.get("coordinates", [[]])[0]
+
+    outbox_ev = await create_outbox_event(
+        session=session,
+        aggregate_type="OperatingArea",
+        aggregate_id=area.id,
+        event_type="operating_area.updated",
+        payload={
+            "id": str(area.id),
+            "name": area_name,
+            "polygon": coords,
+            "geojson": geojson_dict,
+            "broadcast_public": True,
+        },
+    )
     await session.commit()
     await session.refresh(area)
 
-    geojson_dict = wkb_to_geojson_polygon(area.boundary) or geojson_to_use
-    coords = geojson_dict.get("coordinates", [[]])[0]
+    try:
+        from app.modules.realtime.publisher import broadcast_outbox_event
+
+        sent = await broadcast_outbox_event(outbox_ev)
+        if sent >= 0:
+            outbox_ev.status = "published"
+            outbox_ev.processed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            await session.commit()
+    except Exception:
+        pass
 
     return OperatingAreaResponse(
         id=area.id,

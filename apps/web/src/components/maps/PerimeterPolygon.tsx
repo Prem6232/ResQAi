@@ -1,32 +1,13 @@
 import { Polygon } from "react-leaflet";
-import { api } from "@/lib/api";
-import { useAuth } from "@/hooks/useAuth";
-import { useEffect, useState } from "react";
-import { polygonLngLatToLatLng, syntheticCampusPolygon } from "./mapConstants";
+import { useOperatingArea } from "@/hooks/useOperatingArea";
 
 export function PerimeterPolygon({ positions }: { positions?: [number, number][] }) {
-  const { user } = useAuth();
-  const [livePositions, setLivePositions] = useState<[number, number][] | null>(null);
-
-  useEffect(() => {
-    if (positions || !user) return;
-    let active = true;
-    api.getOperatingArea(user.activeRole).then((area) => {
-      if (!active || !area?.polygon?.length) return;
-      const latLngs = polygonLngLatToLatLng(area.polygon);
-      if (latLngs.length >= 3) {
-        setLivePositions(latLngs);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [positions, user]);
+  const { positions: livePositions } = useOperatingArea(positions);
 
   return (
     <Polygon
-      positions={positions ?? livePositions ?? syntheticCampusPolygon}
-      pathOptions={{ color: "#0F8A7A", weight: 2, fillOpacity: 0.06 }}
+      positions={livePositions}
+      pathOptions={{ color: "#0F8A7A", weight: 2.5, fillOpacity: 0.06 }}
     />
   );
 }

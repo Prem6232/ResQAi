@@ -18,7 +18,8 @@ logger = logging.getLogger("sentinelgrid.realtime.publisher")
 PUBLIC_EVENT_TYPES = {
     "alert.broadcast",
     "campus.evacuation",
-    "incident.critical_alert"
+    "incident.critical_alert",
+    "operating_area.updated",
 }
 
 

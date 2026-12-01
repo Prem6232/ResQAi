@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Literal
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,8 +49,10 @@ async def get_route_path(
     summary="Get active campus geofence boundary polygon (all authenticated roles)",
 )
 async def get_public_operating_area(
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> OperatingAreaResponse:
     """Allow citizens, responders, operators, and admins to read active campus perimeter."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return await admin_service.get_active_operating_area(session=db)

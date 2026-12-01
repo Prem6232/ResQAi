@@ -1,7 +1,7 @@
 import uuid
 from typing import Optional, List
 from datetime import datetime
-from fastapi import APIRouter, Depends, Request, Query, status
+from fastapi import APIRouter, Depends, Request, Response, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -63,10 +63,12 @@ async def approve_responder(
     summary="Get campus geofence boundary polygon (Admin & Operator)",
 )
 async def get_campus_operating_area(
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "operator"])),
 ):
     """Retrieve active campus boundary geofence polygon."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return await service.get_active_operating_area(session=db)
 
 @router.put(

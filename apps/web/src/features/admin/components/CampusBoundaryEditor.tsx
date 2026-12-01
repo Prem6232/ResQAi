@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { notifyOperatingAreaUpdated } from "@/hooks/useOperatingArea";
 import { getCampusBoundaries, updateCampusBoundaries } from "../api/updateCampusBoundaries";
 
 const BHOPAL_GRID_POLYGON: [number, number][] = [
@@ -174,6 +175,7 @@ export function CampusBoundaryEditor() {
         name: name.trim() || "Bhopal Metropolitan Safety Grid",
         polygon,
       });
+      notifyOperatingAreaUpdated(updated);
       if (updated.polygon?.length >= 3) {
         const latLngs = polygonLngLatToLatLng(updated.polygon);
         const openRing =

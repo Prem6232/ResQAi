@@ -5,6 +5,7 @@ import { Compass, Crosshair, Radio, RefreshCw } from "lucide-react";
 import { mapConfig } from "@/config/map.config";
 import { api } from "@/lib/api";
 import { useLiveEvents } from "@/hooks/useLiveEvents";
+import { useOperatingArea } from "@/hooks/useOperatingArea";
 import { sendLocationPing } from "@/features/responder/api/sendLocationPing";
 import type { GeoPoint } from "@/types/common";
 import type { Incident } from "@/types/incident";
@@ -56,16 +57,21 @@ function MapViewportSync({
   focusPoint,
   boundsPoints,
   fitTrigger,
+  boundaryPoints,
+  fitBoundaryTrigger,
 }: {
   focusId?: string;
   focusPoint?: { lat: number; lng: number } | null;
   boundsPoints: Array<{ lat: number; lng: number }>;
   fitTrigger: number;
+  boundaryPoints?: [number, number][];
+  fitBoundaryTrigger?: number;
 }) {
   const map = useMap();
   const initialFitDone = useRef(false);
   // Track the last focusId we flew to — only fly when ID actually changes
   const lastFocusedId = useRef<string | undefined>(undefined);
+  const lastBoundaryFit = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -85,6 +91,16 @@ function MapViewportSync({
     map.flyTo([focusPoint.lat, focusPoint.lng], 17, { duration: 0.6 });
   }, [focusId, focusPoint, map]);
 
+  // Fit the full operating boundary polygon when explicitly requested ("Bhopal Metro")
+  useEffect(() => {
+    if (!fitBoundaryTrigger || fitBoundaryTrigger === lastBoundaryFit.current) return;
+    lastBoundaryFit.current = fitBoundaryTrigger;
+    lastFocusedId.current = undefined;
+    if (boundaryPoints && boundaryPoints.length >= 3) {
+      map.fitBounds(boundaryPoints, { padding: [24, 24], maxZoom: 15 });
+    }
+  }, [fitBoundaryTrigger, boundaryPoints, map]);
+
   useEffect(() => {
     if (fitTrigger === 0 && initialFitDone.current) return;
     lastFocusedId.current = undefined; // reset so next focusId selection will pan
@@ -94,11 +110,14 @@ function MapViewportSync({
       initialFitDone.current = true;
     } else if (boundsPoints.length === 1 && fitTrigger > 0) {
       map.flyTo([boundsPoints[0].lat, boundsPoints[0].lng], 15, { duration: 0.5 });
+    } else if ((fitTrigger > 0 || !initialFitDone.current) && boundaryPoints && boundaryPoints.length >= 3) {
+      map.fitBounds(boundaryPoints, { padding: [24, 24], maxZoom: 14 });
+      initialFitDone.current = true;
     } else if (fitTrigger > 0 || !initialFitDone.current) {
       map.flyTo([23.2599, 77.4126], 13, { duration: 0.5 });
       initialFitDone.current = true;
     }
-  }, [boundsPoints, fitTrigger, map]);
+  }, [boundsPoints, boundaryPoints, fitTrigger, map]);
 
   return null;
 }
@@ -124,12 +143,14 @@ export function LiveResponderMap({
   showPerimeter = true,
 }: LiveResponderMapProps) {
   const { events, connected } = useLiveEvents();
+  const { positions: operatingPolygon, refresh: refreshOperatingArea } = useOperatingArea();
   const [internalResponders, setInternalResponders] = useState<ResponderProfile[]>(
     externalResponders ?? []
   );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [focusId, setFocusId] = useState<string | undefined>(selectedResponderId);
   const [fitTrigger, setFitTrigger] = useState(0);
+  const [fitBoundaryTrigger, setFitBoundaryTrigger] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
 
@@ -192,7 +213,7 @@ export function LiveResponderMap({
     if (mode !== "control_room") return;
     setSyncing(true);
     try {
-      const fresh = await api.responders();
+      const [fresh] = await Promise.all([api.responders(), refreshOperatingArea()]);
       if (!mountedRef.current) return;
       setInternalResponders(fresh);
       onRespondersUpdatedRef.current?.(fresh);
@@ -200,7 +221,7 @@ export function LiveResponderMap({
     } finally {
       if (mountedRef.current) setSyncing(false);
     }
-  }, [mode]);
+  }, [mode, refreshOperatingArea]);
 
   const hasExternalResponders = Boolean(externalResponders);
 
@@ -420,7 +441,7 @@ export function LiveResponderMap({
                 className="h-7 rounded-full bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-700 border-emerald-200 hover:bg-emerald-100 hover:text-emerald-800"
                 onClick={() => {
                   setFocusId(undefined);
-                  setFitTrigger((n) => n + 1);
+                  setFitBoundaryTrigger((n) => n + 1);
                 }}
               >
                 <Compass className="mr-1 h-3 w-3 text-emerald-600" />
@@ -489,8 +510,10 @@ export function LiveResponderMap({
             focusPoint={focusPoint}
             boundsPoints={boundsPoints}
             fitTrigger={fitTrigger}
+            boundaryPoints={operatingPolygon}
+            fitBoundaryTrigger={fitBoundaryTrigger}
           />
-          {showPerimeter ? <PerimeterPolygon /> : null}
+          {showPerimeter ? <PerimeterPolygon positions={operatingPolygon} /> : null}
 
           {mode === "control_room" ? (
             <>

@@ -1079,7 +1079,7 @@ export const api = {
   }): Promise<OperatingArea> {
     const res = await http.put("/admin/operating-area", payload);
     const d = res.data as RawRecord;
-    return {
+    const updated: OperatingArea = {
       id: String(d.id),
       name: String(d.name || "Bhopal Metro Zone"),
       polygon: Array.isArray(d.polygon) ? (d.polygon as number[][]) : [],
@@ -1088,6 +1088,10 @@ export const api = {
       createdAt: String(d.createdAt || d.created_at || new Date().toISOString()),
       geojson: d.geojson as OperatingArea["geojson"],
     };
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("resqai:operating-area-updated", { detail: updated }));
+    }
+    return updated;
   },
 
   async notifications(limit = 40, unreadOnly = false): Promise<NotificationListResponse> {
